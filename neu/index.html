@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="de" data-stil="warm">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Um uns herum</title>
+<meta name="description" content="Zeigt Sehenswertes in der Nähe des eigenen Standorts.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0f0a08">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Um uns">
+<link rel="icon" href="../icon-192.png">
+<link rel="apple-touch-icon" href="../icon-180.png">
+<link rel="stylesheet" href="../vendor/leaflet.css">
+<link rel="stylesheet" href="style.css?v=1">
+<script>try{const s=JSON.parse(localStorage.stil);if(['warm','blau'].includes(s))document.documentElement.dataset.stil=s}catch{}</script>
+</head>
+<body>
+<div id="map" aria-label="Karte"></div>
+<div class="haze" aria-hidden="true"></div>
+<header>
+  <div class="top">
+    <h1>Um uns herum</h1>
+    <button id="locate" aria-label="Meinen Standort bestimmen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.8" class="full"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/></svg><span>Standort</span></button>
+  </div>
+  <div class="under">
+    <div class="stile" role="group" aria-label="Stil wählen">
+      <button data-stil="warm">Warm</button><button data-stil="blau">Blau</button>
+    </div>
+    <p id="sun" hidden></p>
+  </div>
+</header>
+<button id="here" hidden>Hier suchen</button>
+
+<section id="sheet" aria-label="Orte">
+  <button id="grip" aria-label="Liste größer oder kleiner ziehen"><i></i><span id="status" role="status">Tippt auf „Standort“, dann seht ihr, was es bei euch gibt.</span></button>
+  <div id="scroll">
+    <div id="filters" class="chips" aria-label="Filter"></div>
+    <div id="savedbar" class="savedbar" hidden>
+      <button id="sharelist">Liste schicken</button>
+      <button id="importlist">Liste einfügen</button>
+    </div>
+    <div id="notice" class="notice" hidden></div>
+    <div id="stack" aria-label="Kartenstapel, zum Blättern wischen" hidden></div>
+    <ul id="list"></ul>
+    <footer>Orte, Texte und Fotos: <a href="https://www.wikipedia.org/" target="_blank" rel="noopener">Wikipedia</a> (CC BY-SA). Karte: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a>. Club-Suche: <a href="https://photon.komoot.io/" target="_blank" rel="noopener">Photon</a> von komoot mit Daten aus OpenStreetMap. Euer Standort geht nur als Suchanfrage an Wikipedia, grob gerundet an Photon und als Kartenausschnitt an OpenStreetMap, sonst nirgendwohin.</footer>
+  </div>
+</section>
+
+<section id="radar" aria-label="Radar" hidden>
+  <div class="dial"><div class="sweep" aria-hidden="true"></div><svg id="dial" viewBox="-100 -100 200 200" role="img" aria-label="Orte nach Richtung und Entfernung"></svg></div>
+  <p id="ahead" role="status"></p>
+  <div id="cards"></div>
+</section>
+
+<nav aria-label="Ansicht">
+  <svg id="wave" aria-hidden="true"><path/></svg><i id="ball" aria-hidden="true"></i>
+  <button data-tab="near" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M12 21.5s-7-6.2-7-11.7a7 7 0 0 1 14 0c0 5.5-7 11.7-7 11.7z"/><circle cx="12" cy="9.8" r="2.4"/></svg>Nähe</button>
+  <button data-tab="radar" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="4.8"/><path d="M12 12 18.7 5.3"/></svg>Radar</button>
+  <button id="dice" aria-label="Überrasch uns mit einem Ort"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><g class="full"><circle cx="8.3" cy="8.3" r="1.4"/><circle cx="15.7" cy="8.3" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="8.3" cy="15.7" r="1.4"/><circle cx="15.7" cy="15.7" r="1.4"/></g></svg>Zufall</button>
+  <button data-tab="top" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M1.5 19.5 6 10h11.5l5 9.5zM10 10l1.5 4.5M14.5 10l-.5 3"/></svg>Kapstadt</button>
+  <button data-tab="saved" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4.7L6 21z"/></svg>Merkliste</button>
+</nav>
+
+<div id="roll" hidden><p>Heute zieht es euch zu</p><strong id="rollname"></strong></div>
+
+<dialog id="detail" aria-labelledby="d-title">
+  <button class="close" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  <a id="d-photo" target="_blank" rel="noopener"><img id="d-img" alt="Foto bei Wikimedia öffnen"></a>
+  <div id="d-ph" aria-hidden="true"></div>
+  <div class="dbody">
+    <h2 id="d-title"></h2>
+    <dl id="d-meta"></dl>
+    <p id="d-text"></p>
+    <div class="acts">
+      <a id="d-route" class="main" target="_blank" rel="noopener">Route</a>
+      <button id="d-save">Merken</button>
+      <button id="d-share">Teilen</button>
+    </div>
+    <p class="src"><a id="d-wiki" target="_blank" rel="noopener"></a><span id="d-credit"></span></p>
+  </div>
+</dialog>
+<dialog id="paste" aria-labelledby="p-title">
+  <button class="close" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  <div class="dbody">
+    <h2 id="p-title">Liste einfügen</h2>
+    <p>Fügt hier die Nachricht ein, die ihr euch über „Liste schicken“ geschickt habt. Neue Orte kommen dazu, eure bleiben erhalten.</p>
+    <textarea id="p-text" rows="4" aria-labelledby="p-title"></textarea>
+    <div class="acts"><button id="p-ok" class="main">Übernehmen</button></div>
+  </div>
+</dialog>
+<div id="toast" role="status"></div>
+<script src="../vendor/leaflet.js"></script>
+<script src="../highlights.js?v=4"></script>
+<script src="../bars.js?v=4"></script>
+<script src="../logic.js?v=4"></script>
+<script src="extra.js?v=1"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>

@@ -30,11 +30,6 @@ const Logic = (() => {
     const km = m / 1000;
     return km.toLocaleString('de-DE', { maximumFractionDigits: km < 10 ? 1 : 0 }) + ' km';
   }
-  // Welche beobachteten Orte sind jetzt neu in Reichweite? Ungenaue Messungen lösen nichts aus.
-  function hits(here, places, cats, range, seen, accuracy) {
-    if (accuracy > Math.max(150, range)) return [];
-    return places.filter(p => cats.includes(p.cat) && !seen.has(p.id)).map(p => [dist(here, p), p]).filter(x => x[0] <= range).sort((a, b) => a[0] - b[0]).map(x => x[1]);
-  }
   // Clubs aus OpenStreetMap (über die Photon-Suche). Rotlicht und Karaoke sind dort auch als "nightclub" eingetragen.
   const NOCLUB = /table ?-?dance|lap ?-?dance|strip|gentlem|pussy|swinger|eroti[ck]|escort|bordell|brothel|\bfkk\b|adult|\bktv\b|karaoke|frivol|teazers|mavericks|sauna|event ?location|shisha|hookah/i;
   const norm = s => s.normalize('NFD').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/\b(club|berlin|bar|cape town)\b/g, '').replace(/ |club$/g, '');
@@ -75,6 +70,6 @@ const Logic = (() => {
         .slice(0, 300).map(r => ({ id: r[0], name: r[1].slice(0, 120), lat: r[2], lon: r[3], en: typeof r[4] === 'string' ? r[4].slice(0, 200) : '' }));
     } catch { return null; }
   }
-  return { CATS, CLUB, category, dist, fmt, hits, clubs, isOsm, osmUrl, encode, decode };
+  return { CATS, CLUB, category, dist, fmt, clubs, isOsm, osmUrl, encode, decode };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;

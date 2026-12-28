@@ -14,7 +14,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <header>
@@ -30,10 +30,6 @@
   <button data-tab="saved" aria-pressed="false">Merkliste</button>
 </nav>
 <main>
-  <div class="live">
-    <button id="live" aria-pressed="false">Live-Modus starten</button>
-    <p id="livetext">Meldet sich, wenn ihr in die Nähe von etwas Besonderem kommt.</p>
-  </div>
   <div class="mapbox">
     <div id="map" aria-label="Karte"></div>
     <button id="here" hidden>Hier suchen</button>
@@ -62,18 +58,6 @@
     <p class="src"><a id="d-wiki" target="_blank" rel="noopener"></a><span id="d-credit"></span></p>
   </div>
 </dialog>
-<dialog id="liveset" aria-labelledby="l-title">
-  <button class="close" data-close aria-label="Schließen">×</button>
-  <div class="dbody">
-    <h2 id="l-title">Live-Modus</h2>
-    <p>Was soll beobachtet werden?</p>
-    <div id="l-cats" class="opts"></div>
-    <p>Ab welcher Entfernung melden?</p>
-    <div id="l-range" class="opts"></div>
-    <p class="src">Lasst die App dabei offen und den Bildschirm an. Ist das Handy gesperrt oder eine andere App vorn, pausiert der Live-Modus. Er braucht spürbar Akku.</p>
-    <div class="acts"><button id="l-start" class="main">Starten</button></div>
-  </div>
-</dialog>
 <dialog id="paste" aria-labelledby="p-title">
   <button class="close" data-close aria-label="Schließen">×</button>
   <div class="dbody">
@@ -83,15 +67,11 @@
     <div class="acts"><button id="p-ok" class="main">Übernehmen</button></div>
   </div>
 </dialog>
-<div id="alert" role="alert" hidden>
-  <button id="a-open"><strong id="a-title"></strong><span id="a-text"></span></button>
-  <button id="a-close" aria-label="Hinweis schließen">×</button>
-</div>
 <div id="toast" role="status"></div>
 <script src="vendor/leaflet.js"></script>
-<script src="highlights.js?v=3"></script>
-<script src="bars.js?v=3"></script>
-<script src="logic.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="highlights.js?v=4"></script>
+<script src="bars.js?v=4"></script>
+<script src="logic.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

@@ -15,7 +15,6 @@ const capeTown = picks.filter(p => p.city !== 'Berlin');
 const pickById = new Map(picks.map(t => [t.id, t]));
 let noClubs = false;       // Club-Suche zuletzt fehlgeschlagen?
 let own = false;           // wird um den eigenen Standort gesucht?
-let live = null;           // { watch, cats, range, seen } solange der Live-Modus läuft
 
 async function api(base, params) {
   const url = base + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', ...params });
@@ -68,12 +67,12 @@ async function details(ids) {
   }
 }
 
-async function search(c, quiet) {
-  const my = ++run, prev = center;
+async function search(c) {
+  const my = ++run;
   center = c;
-  // Handverlesene Ziele stehen sofort da, auch ohne Netz. Im Live-Modus bleibt die alte Liste, bis die neue fertig ist.
+  // Handverlesene Ziele stehen sofort da, auch ohne Netz.
   const found = picks.filter(p => Logic.dist(c, p) <= 10000);
-  if (!quiet) { near = found; state = 'loading'; draw(); status('Suche Sehenswertes …'); }
+  near = found; state = 'loading'; draw(); status('Suche Sehenswertes …');
   noClubs = false;
   const extra = clubs(c).then(l => { if (my === run) { found.push(...l); draw(); } }, () => { if (my === run) noClubs = true; });
   try {
@@ -97,11 +96,8 @@ async function search(c, quiet) {
   } catch (e) {
     await extra;
     if (my !== run) return;
-    if (quiet) { near = [...new Map([...near, ...found].map(p => [p.id, p])).values()]; center = prev; }
-    else state = 'error';
-    lastFail = Date.now();
+    state = 'error';
   }
-  if (live) check();
   draw(); summary();
 }
 
@@ -114,7 +110,6 @@ function summary() {
 }
 
 function locate() {
-  if (live) { follow = true; $('here').hidden = true; if (pos) map.setView([pos.lat, pos.lon], Math.max(map.getZoom(), 15)); return; }
   if (!navigator.geolocation) return denied('Dieser Browser kann den Standort nicht auslesen.');
   $('locate').disabled = true; status('Standort wird bestimmt …');
   navigator.geolocation.getCurrentPosition(g => {
@@ -131,11 +126,10 @@ function locate() {
 function denied(t) { status('Kein Standort'); $('notice').textContent = t; $('notice').hidden = false; }
 
 const ref = () => pos || center;
-const base = () => live && pos ? pos : center;
 function visible() {
-  let a = tab === 'near' ? near.filter(p => Logic.dist(base(), p) <= radius) : tab === 'top' ? capeTown : saved;
+  let a = tab === 'near' ? near.filter(p => Logic.dist(center, p) <= radius) : tab === 'top' ? capeTown : saved;
   if (tab !== 'saved' && cat !== 'alle') a = a.filter(p => p.cat === cat);
-  const r = tab === 'near' ? base() : ref();
+  const r = tab === 'near' ? center : ref();
   if (r) a = a.map(p => [Logic.dist(r, p), p]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
   return a;
 }
@@ -158,7 +152,7 @@ function draw(fit) { refit = refit || !!fit; if (queued) return; queued = true; 
 function render(fit) {
   drawFilters();
   $('savedbar').hidden = tab !== 'saved'; $('sharelist').disabled = !saved.length;
-  const items = visible(), r = tab === 'near' ? base() : ref(), ul = $('list');
+  const items = visible(), r = tab === 'near' ? center : ref(), ul = $('list');
   ul.replaceChildren(...items.slice(0, 150).map(p => {
     const li = el('li'), b = el('button'), d = info.get(p.id), src = safeImg(d?.thumb);
     let pic;
@@ -188,7 +182,7 @@ function pins(items, fit) {
   if (tab === 'near' && center) map.fitBounds(L.latLng(center.lat, center.lon).toBounds(radius * 1.6), { animate: false });
   else if (items.length) map.fitBounds(L.latLngBounds(items.map(p => [p.lat, p.lon])).pad(.1), { animate: false, maxZoom: 14 });
 }
-map.on('dragend', () => { follow = false; $('here').hidden = !!live; });
+map.on('dragend', () => { $('here').hidden = false; });
 $('here').onclick = () => { const c = map.getCenter().wrap(); $('here').hidden = true; $('notice').hidden = true; own = false; tabTo('near'); search({ lat: c.lat, lon: c.lng }); };
 
 function tabTo(t) {
@@ -253,77 +247,6 @@ document.querySelectorAll('dialog').forEach(d => {
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
 });
 $('detail').addEventListener('close', () => { current = null; });
-// Live-Modus: läuft nur, solange die App sichtbar ist. Browser halten Web-Apps im Hintergrund an.
-let follow = true, lastFail = 0, lastDraw = null, lock = null, audio = null, alertPlace = null, accuracy = 0;
-let wCats = load('liveCats', ['bars']), wRange = load('liveRange', 300);
-function drawLiveSet() {
-  $('l-cats').replaceChildren(...Logic.CATS.map(([id, name]) => chip(name, wCats.includes(id), () => { wCats = wCats.includes(id) ? wCats.filter(c => c !== id) : [...wCats, id]; store('liveCats', wCats); drawLiveSet(); })));
-  $('l-range').replaceChildren(...[100, 300, 1000].map(r => chip(Logic.fmt(r), r === wRange, () => { wRange = r; store('liveRange', r); drawLiveSet(); })));
-  $('l-start').disabled = !wCats.length;
-}
-function liveText(t) { $('livetext').textContent = t; }
-function watch() {
-  if (live.watch != null) navigator.geolocation.clearWatch(live.watch);
-  live.watch = navigator.geolocation.watchPosition(onMove, e => {
-    if (e.code === 1) { stopLive(); denied('Der Standort ist für diese App nicht freigegeben. Tippt auf „Standort“, dann seht ihr, wie ihr ihn erlaubt.'); }
-    else if (live) liveText('Gerade kein Standort. Ich versuche es weiter.');
-  }, { enableHighAccuracy: true, timeout: 30000, maximumAge: 5000 });
-}
-async function awake() { try { lock = await navigator.wakeLock?.request('screen'); if (!live) { lock?.release(); lock = null; } } catch { lock = null; } }
-function startLive() {
-  $('liveset').close();
-  if (!navigator.geolocation) return denied('Dieser Browser kann den Standort nicht auslesen.');
-  try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch {}
-  live = { watch: null, cats: [...wCats], range: wRange, seen: new Set() };
-  follow = true; own = true; lastDraw = null; $('notice').hidden = true; $('here').hidden = true;
-  $('live').textContent = 'Live-Modus beenden'; $('live').setAttribute('aria-pressed', 'true');
-  liveText('Standort wird bestimmt …'); tabTo('near'); watch(); awake();
-}
-function stopLive() {
-  if (!live) return;
-  navigator.geolocation.clearWatch(live.watch); live = null; lock?.release?.(); lock = null; $('alert').hidden = true;
-  $('live').textContent = 'Live-Modus starten'; $('live').setAttribute('aria-pressed', 'false');
-  liveText('Meldet sich, wenn ihr in die Nähe von etwas Besonderem kommt.');
-  if (pos && (!center || Logic.dist(pos, center) > 50)) search(pos); else draw();
-}
-function onMove(g) {
-  if (!live) return;
-  const first = !lastDraw;
-  pos = { lat: g.coords.latitude, lon: g.coords.longitude }; accuracy = g.coords.accuracy || 0; store('ok', true);
-  liveText(`Beobachtet: ${live.cats.map(catName).join(', ')} im Umkreis von ${Logic.fmt(live.range)}`);
-  if (first || !center || ((Logic.dist(pos, center) > 1500 || state === 'error') && state !== 'loading' && Date.now() - lastFail > 60000)) search(pos, !first);
-  if (first || Logic.dist(pos, lastDraw) > 20) { lastDraw = pos; draw(); summary(); if (follow && tab === 'near') map.setView([pos.lat, pos.lon], first ? 15 : map.getZoom(), { animate: false }); }
-  check();
-}
-function check() {
-  if (!live || !pos) return;
-  // Clubs immer melden. Bei Wikipedia-Orten nur melden, was ein Foto hat, sonst klingelt es bei jeder Gedenktafel.
-  const good = near.filter(p => p.top || p.cat === 'bars' || info.get(p.id)?.thumb);
-  const h = Logic.hits(pos, good, live.cats, live.range, live.seen, accuracy);
-  if (!h.length) return;
-  h.forEach(p => live.seen.add(p.id));
-  alertPlace = h[0];
-  $('a-title').textContent = h[0].name;
-  $('a-text').textContent = `${catName(h[0].cat)}, noch ${Logic.fmt(Logic.dist(pos, h[0]))}` + (h.length > 1 ? ` · ${h.length - 1} ${h.length === 2 ? 'weiterer Ort' : 'weitere Orte'} in der Nähe` : '');
-  $('alert').hidden = false; ping();
-}
-function ping() {
-  navigator.vibrate?.([200, 100, 200]);
-  if (!audio) return;
-  try {
-    for (const [f, t] of [[660, 0], [880, .18]]) {
-      const o = audio.createOscillator(), g = audio.createGain(), s = audio.currentTime + t;
-      o.frequency.value = f; g.gain.setValueAtTime(.0001, s); g.gain.exponentialRampToValueAtTime(.35, s + .02); g.gain.exponentialRampToValueAtTime(.0001, s + .35);
-      o.connect(g).connect(audio.destination); o.start(s); o.stop(s + .4);
-    }
-  } catch {}
-}
-$('live').onclick = () => { if (live) stopLive(); else { drawLiveSet(); $('liveset').showModal(); } };
-$('l-start').onclick = startLive;
-$('a-open').onclick = () => { $('alert').hidden = true; if ($('detail').open) $('detail').close(); open(alertPlace); };
-$('a-close').onclick = () => { $('alert').hidden = true; };
-document.addEventListener('visibilitychange', () => { if (live && document.visibilityState === 'visible') { watch(); awake(); audio?.resume?.(); } });
-
 let tt; function toast(t) { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(tt); tt = setTimeout(() => $('toast').classList.remove('on'), 2600); }
 
 $('locate').onclick = locate;
