@@ -1,6 +1,6 @@
 // App-Dateien und zuletzt geladene Orte bleiben ohne Netz nutzbar. Kartenkacheln werden bewusst nicht gespeichert (Regeln von OpenStreetMap).
-const SHELL = 'shell-4', DATA = 'data-1';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'highlights.js', 'bars.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest', 'icon-192.png'];
+const SHELL = 'shell-5', DATA = 'data-1';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'extra.js', 'fonts/mona-sans.woff2', 'fonts/onest.woff2', 'highlights.js', 'bars.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest', 'icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n !== SHELL && n !== DATA).map(n => caches.delete(n)))).then(() => self.clients.claim())));
 async function trim(c, max) { const k = await c.keys(); for (const r of k.slice(0, Math.max(0, k.length - max))) await c.delete(r); }
