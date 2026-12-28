@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Um uns herum</title>
+<meta name="description" content="Zeigt Sehenswertes in der Nähe des eigenen Standorts.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b4f5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Um uns">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>Um uns herum</h1>
+    <button id="locate" class="loc">Standort</button>
+  </div>
+  <p id="status" role="status">Tippt auf „Standort“, dann seht ihr, was es bei euch gibt.</p>
+</header>
+<nav aria-label="Ansicht">
+  <button data-tab="near" aria-pressed="true">In der Nähe</button>
+  <button data-tab="top" aria-pressed="false">Kapstadt</button>
+  <button data-tab="saved" aria-pressed="false">Merkliste</button>
+</nav>
+<main>
+  <div class="mapbox">
+    <div id="map" aria-label="Karte"></div>
+    <button id="here" hidden>Hier suchen</button>
+  </div>
+  <div id="filters" class="chips" aria-label="Filter"></div>
+  <div id="savedbar" class="savedbar" hidden>
+    <button id="sharelist">Liste schicken</button>
+    <button id="importlist">Liste einfügen</button>
+  </div>
+  <div id="notice" class="notice" hidden></div>
+  <ul id="list"></ul>
+  <footer>Orte, Texte und Fotos: <a href="https://www.wikipedia.org/" target="_blank" rel="noopener">Wikipedia</a> (CC BY-SA). Karte: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a>. Euer Standort geht nur als Suchanfrage an Wikipedia und als Kartenausschnitt an OpenStreetMap, sonst nirgendwohin.</footer>
+</main>
+<dialog id="detail" aria-labelledby="d-title">
+  <button class="close" data-close aria-label="Schließen">×</button>
+  <a id="d-photo" target="_blank" rel="noopener"><img id="d-img" alt=""></a>
+  <div class="dbody">
+    <h2 id="d-title"></h2>
+    <p id="d-meta"></p>
+    <p id="d-text"></p>
+    <div class="acts">
+      <a id="d-route" class="main" target="_blank" rel="noopener">Route</a>
+      <button id="d-save">Merken</button>
+      <button id="d-share">Teilen</button>
+    </div>
+    <p class="src"><a id="d-wiki" target="_blank" rel="noopener">Bei Wikipedia weiterlesen</a><span id="d-credit"></span></p>
+  </div>
+</dialog>
+<dialog id="paste" aria-labelledby="p-title">
+  <button class="close" data-close aria-label="Schließen">×</button>
+  <div class="dbody">
+    <h2 id="p-title">Liste einfügen</h2>
+    <p id="p-help">Fügt hier die Nachricht ein, die ihr euch über „Liste schicken“ geschickt habt. Neue Orte kommen dazu, eure bleiben erhalten.</p>
+    <textarea id="p-text" rows="4" aria-labelledby="p-title"></textarea>
+    <div class="acts"><button id="p-ok" class="main">Übernehmen</button></div>
+  </div>
+</dialog>
+<div id="toast" role="status"></div>
+<script src="vendor/leaflet.js"></script>
+<script src="highlights.js"></script>
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
