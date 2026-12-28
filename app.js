@@ -13,6 +13,8 @@ const info = new Map();    // pageid -> {thumb, file, de, desc (englisch, für d
 const picks = [...HIGHLIGHTS, ...ALL_BARS.map(Nacht.own)].map(h => ({ ...h, top: true }));
 let night = [];            // alles fürs Nachtleben, near enthält davon nur die Highlights
 let what = ['highlights'], how = [];
+let rub = '', find = '';   // Bereich Suche: gewählte Rubrik und getippter Text
+const party = () => tab === 'search' && rub === 'bars' && !find;
 const pickById = new Map(picks.map(t => [t.id, t]));
 let noClubs = false;       // Club-Suche zuletzt fehlgeschlagen?
 let own = false;           // wird um den eigenen Standort gesucht?
@@ -51,9 +53,13 @@ async function photon(c, tag) {
 }
 // Berlin und Kapstadt liegen fertig bei der App, sonst kommen Clubs von Photon und Bars erst, wenn jemand sie auswählt.
 const cities = new Map();
+async function loadCity(t) {
+  if (cities.has(t.file)) return;
+  const res = await fetch(t.file); if (!res.ok) throw new Error('HTTP ' + res.status); cities.set(t.file, Nacht.unpack(await res.json(), picks));
+}
 async function nightlife(c) {
   const t = Nacht.city(c); if (!t) return photon(c, 'nightclub');
-  if (!cities.has(t.file)) { const res = await fetch(t.file); if (!res.ok) throw new Error('HTTP ' + res.status); cities.set(t.file, Nacht.unpack(await res.json(), picks)); }
+  await loadCity(t);
   return cities.get(t.file).filter(p => Logic.dist(c, p) <= 10000);
 }
 async function moreBars() {
@@ -88,7 +94,7 @@ async function search(c) {
   const found = picks.filter(p => Logic.dist(c, p) <= 10000);
   near = found; night = found.filter(p => p.cat === 'bars'); state = 'loading'; draw(); status('Suche Sehenswertes …');
   noClubs = false;
-  const extra = nightlife(c).then(l => { if (my !== run) return; night.push(...l); found.push(...l.filter(Nacht.WHAT[0][2])); draw(); summary(); if (tab === 'night') moreBars(); }, () => { if (my === run) noClubs = true; });
+  const extra = nightlife(c).then(l => { if (my !== run) return; night.push(...l); found.push(...l.filter(Nacht.WHAT[0][2])); draw(); summary(); if (party()) moreBars(); }, () => { if (my === run) noClubs = true; });
   try {
     const j = await api(API, { list: 'geosearch', gscoord: c.lat.toFixed(4) + '|' + c.lon.toFixed(4), gsradius: '10000', gslimit: '500' });
     if (my !== run) return;
@@ -117,11 +123,13 @@ async function search(c) {
 
 function status(t) { $('status').textContent = t; }
 function summary() {
-  if (state === 'error' && tab !== 'night') return status('Wikipedia ist gerade nicht erreichbar. Ihr seht nur Clubs und ausgewählte Ziele.');
-  if (tab === 'night' && center) { const n = visible().length; return status(`Nachtleben: ${n} ${n === 1 ? 'Ort' : 'Orte'} im Umkreis von ${radius / 1000} km` + (noClubs ? '. Mehr ließ sich gerade nicht laden.' : '')); }
+  if (tab === 'search' && find) { const n = visible().length; return status(n ? `${n} Treffer für „${find}“` : `Nichts gefunden für „${find}“`); }
+  if (tab === 'search' && !rub) return status('Wonach ist euch?');
+  if (state === 'error' && !party()) return status('Wikipedia ist gerade nicht erreichbar. Ihr seht nur Clubs und ausgewählte Ziele.');
+  if (party() && center) { const n = visible().length; return status(`Nachtleben: ${n} ${n === 1 ? 'Ort' : 'Orte'} im Umkreis von ${radius / 1000} km` + (noClubs ? '. Mehr ließ sich gerade nicht laden.' : '')); }
   if (state !== 'done') return;
   const n = visible().length, where = own ? 'um euch' : 'um diesen Punkt';
-  if (tab === 'near' || tab === 'radar') status(`${n} ${n === 1 ? 'Ort' : 'Orte'} im Umkreis von ${radius / 1000} km ${where}` + (noClubs ? '. Weitere Clubs ließen sich gerade nicht laden.' : ''));
+  if (tab !== 'saved') status(`${tab === 'search' ? catName(rub) + ': ' : ''}${n} ${n === 1 ? 'Ort' : 'Orte'} im Umkreis von ${radius / 1000} km${tab === 'search' ? '' : ' ' + where}` + (noClubs ? '. Weitere Clubs ließen sich gerade nicht laden.' : ''));
 }
 
 function locate() {
@@ -130,8 +138,8 @@ function locate() {
   navigator.geolocation.getCurrentPosition(g => {
     $('locate').disabled = false; $('locate').classList.remove('busy'); $('notice').hidden = true;
     pos = { lat: g.coords.latitude, lon: g.coords.longitude };
-    store('ok', true); mapMoved = false; $('here').hidden = true;
-    own = true; sunline(); if (tab !== 'radar' && tab !== 'night') tabTo('near'); store('last', { lat: +pos.lat.toFixed(2), lon: +pos.lon.toFixed(2) }); search(pos);
+    store('ok', true); away(false);
+    own = true; sunline(); if (tab !== 'radar' && tab !== 'search') tabTo('near'); store('last', { lat: +pos.lat.toFixed(2), lon: +pos.lon.toFixed(2) }); search(pos);
   }, e => {
     $('locate').disabled = false; $('locate').classList.remove('busy');
     if (e.code === 1) { store('ok', false); denied('Der Standort ist für diese App nicht freigegeben.\n\niPhone: Einstellungen, Datenschutz & Sicherheit, Ortungsdienste, „Safari-Websites“ auf „Beim Verwenden“ stellen. Danach die App neu öffnen.\n\nAndroid: In Chrome auf das Symbol links neben der Adresse tippen und den Standort erlauben.\n\nOhne Freigabe könnt ihr die Karte verschieben und „Hier suchen“ tippen.'); }
@@ -142,12 +150,23 @@ function denied(t) { snap(1); if (tab === 'radar') tabTo('near'); status('Kein S
 
 const ref = () => pos || center;
 function visible() {
-  let a = tab === 'saved' ? saved : (tab === 'night' ? night : near).filter(p => Logic.dist(center, p) <= radius && (tab !== 'near' || p.cat !== 'bars' || p.top));
-  if (tab === 'night') a = Nacht.filter(a, what, how, new Date());
+  if (tab === 'search' && find) return hits();
+  let a = tab === 'saved' ? saved : (party() ? night : near).filter(p => Logic.dist(center, p) <= radius && (tab === 'radar' || party() || p.cat !== 'bars' || p.top));
+  if (party()) a = Nacht.filter(a, what, how, new Date());
+  else if (tab === 'search') a = rub ? a.filter(p => p.cat === rub) : a;
   else if (tab !== 'saved' && cat !== 'alle') a = a.filter(p => p.cat === cat);
   const r = tab === 'saved' ? ref() : center;
   if (r) a = a.map(p => [Logic.dist(r, p), p]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
   return a;
+}
+
+// Suche nach Namen: alles Geladene, die Auswahl und die Listen der Städte, das Nächste zuerst
+const plain = t => t.toLowerCase().replace(/ß/g, 'ss').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+function hits() {
+  const w = plain(find).split(/\s+/).filter(Boolean), seen = new Set(), r = ref();
+  const a = [...night, ...near, ...picks, ...[...cities.values()].flat()].filter(p => { if (seen.has(p.id)) return false; seen.add(p.id); const t = plain([p.name, p.en, p.addr, sort(p)].filter(Boolean).join(' ')); return w.every(x => t.includes(x)); });
+  const rank = p => plain(p.name).startsWith(w[0]) ? 0 : plain(p.name).includes(w[0]) ? 1 : 2;
+  return a.map(p => [rank(p), r ? Logic.dist(r, p) : 0, p]).sort((x, y) => (r && x[1] > 1e5) - (r && y[1] > 1e5) || x[0] - y[0] || x[1] - y[1]).slice(0, 60).map(x => x[2]);
 }
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -161,12 +180,14 @@ const soft = fn => document.startViewTransition && !calm.matches ? document.star
 
 function chip(text, on, fn, c) { const b = el('button', '', text); if (c) b.prepend(icon(c)); b.setAttribute('aria-pressed', on); b.onclick = fn; return b; }
 function drawFilters() {
-  const f = $('filters'), h = $('how'), x = f.scrollLeft, y = h.scrollLeft; f.replaceChildren(); h.replaceChildren(); f.hidden = tab === 'saved'; h.hidden = $('tonight').hidden = tab !== 'night';
-  if (tab === 'saved') return;
+  const f = $('filters'), h = $('how'), x = f.scrollLeft, y = h.scrollLeft; f.replaceChildren(); h.replaceChildren(); h.hidden = $('tonight').hidden = !party();
+  $('finder').hidden = tab !== 'search'; $('clear').hidden = !find; $('rubs').hidden = tab !== 'search' || !!rub || !!find;
+  f.hidden = tab === 'saved' || tab === 'search' && (!rub || !!find); if (f.hidden) return;
   const again = () => { draw(true); summary(); };
+  if (tab === 'search') { const b = chip('Rubriken', false, () => { rub = ''; $('scroll').scrollTop = 0; again(); }), a = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); a.append(svg('path', { d: 'M15 5 8 12l7 7' })); b.prepend(a); b.removeAttribute('aria-pressed'); b.setAttribute('aria-label', 'Zurück zu den Rubriken'); b.className = 'back'; f.append(b); }
   const far = chip(radius / 1000 + ' km', true, () => { radius = { 1000: 3000, 3000: 10000 }[radius] || 1000; store('radius', radius); again(); });
   far.className = 'dist'; far.removeAttribute('aria-pressed'); far.setAttribute('aria-label', `Umkreis ${radius / 1000} km, tippen zum Ändern`); f.append(far);
-  if (tab === 'night') {
+  if (party()) {
     // Obere Reihe: mehrere Rubriken zusammen möglich. Untere Reihe: grenzt weiter ein.
     for (const [id, name] of Nacht.WHAT) f.append(chip(name, what.includes(id), () => {
       if (id === 'highlights' || id === 'alles') what = [id];
@@ -175,7 +196,8 @@ function drawFilters() {
     }));
     for (const [id, name] of Nacht.HOW) h.append(chip(name, how.includes(id), () => { how = how.includes(id) ? how.filter(w => w !== id) : [...how, id]; again(); }));
     const t = center && Nacht.city(center); $('tonight').hidden = !t; if (t) { $('tonight').href = t.events; $('tonight').textContent = `Partys in ${t.name} bei Resident Advisor`; }
-  } else {
+  } else if (tab === 'search') f.append(chip(catName(rub), true, () => { rub = ''; again(); }, rub));
+  else {
     f.append(chip('Alles', cat === 'alle', () => { cat = 'alle'; again(); }));
     for (const [id, name] of Logic.CATS) if (id !== 'bars' || tab === 'radar') f.append(chip(name, cat === id, () => { cat = cat === id ? 'alle' : id; again(); }, id));
   }
@@ -205,6 +227,16 @@ function arrow(p) {
 
 const euro = n => '€€€'.slice(0, n);
 const sort = p => p.kind ? [Nacht.label(p), euro(Info.get(p)?.level || 0)].filter(Boolean).join(' · ') : catName(p.cat) || 'Gemerkt';
+// Die Rubriken als große Kacheln
+const RUB = [['bars', 'Nightlife', 'club-2'], ['mehr', 'Genuss & Plätze', 'mehr-1'], ['natur', 'Natur', 'natur-1'], ['strand', 'Strand', 'strand-1'], ['kultur', 'Kultur', 'kultur-1'], ['geschichte', 'Geschichte', 'geschichte-1']];
+$('rubs').append(...RUB.map(([id, name, pic]) => {
+  const b = el('button', 'tile'), box = el('span', 'pic'), i = el('img'), mid = el('span', 'mid'); i.src = `bilder/${pic}.webp`; i.alt = ''; box.append(i); mid.append(el('span', 't', name)); b.append(box, mid);
+  b.onclick = () => { rub = id; $('scroll').scrollTop = 0; if (!center) locate(); draw(true); summary(); if (id === 'bars') moreBars(); }; return b;
+}));
+$('q').oninput = () => { find = $('q').value.trim(); if (find.length < 2) find = ''; draw(); summary(); };
+$('q').onfocus = () => { if (!wide.matches) snap(2); Promise.allSettled(Nacht.CITY.map(loadCity)).then(() => { if (find) { draw(); summary(); } }); };
+$('q').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('q').blur(); } };
+$('clear').onclick = () => { $('q').value = find = ''; draw(true); summary(); $('q').focus(); };
 // Vorderseite einer Karte: Foto oder Symbol, Rubrik, Name, Entfernung
 function face(b, p, r) {
   const mid = el('span', 'mid'), far = el('span', 'd', r ? Logic.fmt(Logic.dist(r, p)) : ''); if (pos) far.prepend(arrow(p));
@@ -265,19 +297,19 @@ function draw(fit) { refit = refit || !!fit; if (queued) return; queued = true; 
 function render(fit) {
   drawFilters();
   $('savedbar').hidden = tab !== 'saved'; $('sharelist').disabled = !saved.length;
-  const items = visible();
+  const items = visible(), grid = tab === 'search' && !rub && !find;
   if (tab === 'radar') { radarDraw(items); pins(items, fit); return; }
   const r = tab === 'saved' ? ref() : center, ul = $('list');
-  const top = tab === 'saved' ? [] : items.filter(p => p.top || info.get(p.id)?.thumb).slice(0, 6), pile = top.length > 2 ? top : [];
+  const top = tab === 'saved' || grid || find && tab === 'search' ? [] : items.filter(p => p.top || info.get(p.id)?.thumb).slice(0, 6), pile = top.length > 2 ? top : [];
   stackDraw(pile, r);
   ul.classList.toggle('in', !!fit);
-  ul.replaceChildren(...items.filter(p => !pile.includes(p)).slice(0, 150).map((p, i) => {
+  ul.replaceChildren(...(grid ? [] : items).filter(p => !pile.includes(p)).slice(0, 150).map((p, i) => {
     const li = el('li'), b = el('button', 'tile'); li.style.setProperty('--i', Math.min(i, 8));
     face(b, p, r); b.onclick = () => open(p, b); li.append(b, heart(p)); return li;
   }));
-  if (!items.length) {
-    const t = tab === 'saved' ? 'Noch nichts gemerkt. Öffnet einen Ort und tippt auf „Merken“.' : state === 'loading' ? 'Orte werden geladen …' : state === 'done' ? (tab === 'night' && how.some(h => h !== 'rein' && h !== 'frei') && !Nacht.city(center) ? 'Öffnungszeiten, draußen und ähnliche Angaben kenne ich bisher nur für Berlin und Kapstadt.' : 'Hier ist nichts dabei. Wählt einen größeren Umkreis oder weniger Filter.') : state === 'error' ? 'Hier steht gerade nichts bereit. Tippt noch einmal auf „Standort“, sobald ihr Netz habt.' : 'Noch kein Standort. Tippt oben auf „Standort“, oder verschiebt die Karte und tippt auf „Hier suchen“.';
-    const li = el('li'); li.append(el('p', 'notice', t)); ul.append(li);
+  if (!items.length && !grid) {
+    const t = tab === 'search' && find ? 'Versucht einen anderen Namen oder eine Art wie „Kneipe“ oder „Museum“. Ich suche unter den Orten in eurer Nähe und den Bars und Clubs in Berlin und Kapstadt.' : tab === 'saved' ? 'Noch nichts gemerkt. Öffnet einen Ort und tippt auf „Merken“.' : state === 'loading' ? 'Orte werden geladen …' : state === 'done' ? (party() && how.some(h => h !== 'rein' && h !== 'frei') && !Nacht.city(center) ? 'Öffnungszeiten, draußen und ähnliche Angaben kenne ich bisher nur für Berlin und Kapstadt.' : 'Hier ist nichts dabei. Wählt einen größeren Umkreis oder weniger Filter.') : state === 'error' ? 'Hier steht gerade nichts bereit. Tippt noch einmal auf das Fadenkreuz an der Karte, sobald ihr Netz habt.' : 'Gebt euren Standort frei, oder verschiebt die Karte und tippt auf „Hier suchen“.';
+    const li = el('li'), n = el('div', 'notice', t); li.append(n); if (state === 'idle' && tab !== 'saved' && !find) { const b = el('button', 'go', 'Standort verwenden'); b.onclick = locate; n.append(b); } ul.append(li);
   }
   pins(items, fit);
 }
@@ -307,7 +339,7 @@ function pins(items, fit) {
   if (pos) { const m = el('div', 'me'); m.append(el('i')); meMark = new maplibregl.Marker({ element: m }).setLngLat([pos.lon, pos.lat]).addTo(map); }
   if (!fit) return;
   // Freie Fläche zwischen Kopf und Liste: dort sitzt die Mitte
-  const w = innerWidth, h = innerHeight, free = wide.matches ? { l: 452, r: w, t: 0, b: h } : { l: 0, r: w, t: 150, b: h - Math.min(h * .62, shown()) };
+  const w = innerWidth, h = innerHeight, free = wide.matches ? { l: 452, r: w, t: 0, b: h } : { l: 0, r: w, t: 104, b: h - Math.min(h * .62, shown()) };
   const move = { offset: [(free.l + free.r - w) / 2, (free.t + free.b - h) / 2], pitch: 42, bearing: 0, duration: calm.matches ? 0 : 900 };
   if (tab !== 'saved' && center) {
     const mpp = radius * .55 / (Math.min(free.r - free.l, 700) / 2);
@@ -318,11 +350,12 @@ function pins(items, fit) {
   }
 }
 map?.on('zoomend', () => pins(pinned)); map?.on('rotateend', () => pins(pinned));
-map?.on('dragend', () => { $('here').hidden = false; });
+// „Hier suchen“ gibt es nur, wenn die Karte verschoben wurde und die Liste unten ist. Beim Verschieben macht die Liste von selbst Platz.
+map?.on('dragstart', () => { away(true); if (!wide.matches && step) snap(0); });
 $('here').onclick = () => {
   // Mitte der sichtbaren Karte, nicht der von der Liste verdeckten Fläche
-  const w = innerWidth, h = innerHeight, c = map.unproject(wide.matches ? [(w + 452) / 2, h / 2] : [w / 2, (120 + h - Math.min(shown(), h * .62)) / 2]).wrap();
-  $('here').hidden = true; $('notice').hidden = true; own = false; if (tab !== 'night') tabTo('near'); search({ lat: c.lat, lon: c.lng });
+  const w = innerWidth, h = innerHeight, c = map.unproject(wide.matches ? [(w + 452) / 2, h / 2] : [w / 2, (90 + h - Math.min(shown(), h * .62)) / 2]).wrap();
+  away(false); $('notice').hidden = true; own = false; if (tab !== 'search') tabTo('near'); if (step === 0) snap(1); search({ lat: c.lat, lon: c.lng });
 };
 
 // Liste zum Hochziehen: 0 = klein, 1 = halb, 2 = groß
@@ -330,8 +363,11 @@ let step = 1, offset = 0;
 const sheet = $('sheet');
 const stops = () => { const h = sheet.offsetHeight; return [h - 150, Math.round(Math.max(h * .26, h - 482)), 0]; };
 const shown = () => sheet.offsetHeight - offset;
-function moveSheet(y) { offset = y; sheet.style.setProperty('--y', y + 'px'); }
-function snap(i, now) { step = i; if (now) sheet.classList.add('drag'); moveSheet(wide.matches ? 0 : stops()[i]); if (now) requestAnimationFrame(() => sheet.classList.remove('drag')); }
+function moveSheet(y) { offset = y; document.body.style.setProperty('--y', y + 'px'); buttons(); }
+// Knöpfe auf der Karte weichen, sobald die Liste nach oben kommt
+function buttons() { const s = stops(); $('here').hidden = !mapMoved || !wide.matches && offset < (s[0] + s[1]) / 2; $('locate').classList.toggle('weg', !wide.matches && offset < s[1] * .7); }
+function away(on) { mapMoved = on; buttons(); }
+function snap(i, now) { step = i; if (now) document.body.classList.add('drag'); moveSheet(wide.matches ? 0 : stops()[i]); if (now) requestAnimationFrame(() => document.body.classList.remove('drag')); }
 {
   let from = null, moved = false, last = 0, speed = 0;
   const g = $('grip');
@@ -340,10 +376,10 @@ function snap(i, now) { step = i; if (now) sheet.classList.add('drag'); moveShee
     if (!from) return;
     const dy = e.clientY - from.y; if (Math.abs(dy) > 5) moved = true;
     speed = .6 * speed + .4 * (e.clientY - last); last = e.clientY;
-    if (moved) { sheet.classList.add('drag'); moveSheet(Math.max(0, Math.min(stops()[0], from.o + dy))); }
+    if (moved) { document.body.classList.add('drag'); moveSheet(Math.max(0, Math.min(stops()[0], from.o + dy))); }
   };
   const end = () => {
-    if (!from) return; from = null; sheet.classList.remove('drag'); if (!moved) return;
+    if (!from) return; from = null; document.body.classList.remove('drag'); if (!moved) return;
     const s = stops(), goal = offset + speed * 14; snap(s.reduce((b, y, i) => Math.abs(y - goal) < Math.abs(s[b] - goal) ? i : b, 0));
   };
   g.onpointerup = end; g.onpointercancel = end;
@@ -433,7 +469,7 @@ async function startCompass() {
 let rolling = false;
 $('dice').onclick = async () => {
   if (rolling) return; barTo(2);
-  let a = visible(); if (!a.length) { barTo(barHome()); return toast(center ? 'Hier ist gerade nichts zum Auslosen' : 'Tippt zuerst auf „Standort“'); }
+  let a = visible(); if (!a.length) { barTo(barHome()); return toast(center ? 'Hier ist gerade nichts zum Auslosen' : 'Gebt zuerst euren Standort frei'); }
   const good = a.filter(p => p.top || info.get(p.id)?.thumb); if (good.length > 2) a = good;
   const goal = a[Math.floor(Math.random() * a.length)];
   if (calm.matches || a.length < 3) { barTo(barHome()); return open(goal, $('dice')); }
@@ -449,10 +485,10 @@ let lift = 0, dent = 1, hop = null; // Höhe der Kugel, Tiefe der Mulde (0 = gla
 const barHome = () => Math.max(0, tabs.findIndex(b => b.dataset.tab === tab));
 const mid = i => (i + .5) * bar.clientWidth / 5;
 function barDraw() {
-  const W = bar.clientWidth, w = 50, fast = Math.min(1, Math.abs(bv) / 1800), d = 35 * dent * (1 - .45 * fast), x = bx, y = 22;
+  const W = bar.clientWidth, w = 50, fast = Math.min(1, Math.abs(bv) / 1800), d = 35 * dent * (1 - .45 * fast), x = bx, y = 14;
   bar.querySelector('#wave path').setAttribute('d', `M-60 ${y}H${x - w}C${x - w * .5} ${y} ${x - w * .62} ${y + d} ${x} ${y + d}S${x + w * .5} ${y} ${x + w} ${y}H${W + 60}V200H-60Z`);
   $('ball').style.transform = `translate(${x - 26}px,${fast * 13 + lift}px) scale(${1 + fast * .22},${1 - fast * .2})`;
-  tabs.forEach((b, i) => { const k = Math.max(0, 1 - Math.abs(mid(i) - x) / 40) * Math.max(0, Math.min(1, dent)); b.firstElementChild.style.transform = `translateY(${-19 * k + fast * 13 * k + Math.max(0, lift) * k}px) scale(${1 + .1 * k})`; b.classList.toggle('up', k > .5); });
+  tabs.forEach((b, i) => { const k = Math.max(0, 1 - Math.abs(mid(i) - x) / 40) * Math.max(0, Math.min(1, dent)); b.firstElementChild.style.transform = `translateY(${-17 * k + fast * 13 * k + Math.max(0, lift) * k}px) scale(${1 + .1 * k})`; b.classList.toggle('up', k > .5); });
 }
 function barTick(t) {
   let dt = Math.min(.032, (t - before) / 1000 || .016); before = t;
@@ -494,18 +530,20 @@ function tabTo(t) {
   document.querySelectorAll('nav [data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === t));
   $('radar').hidden = t !== 'radar';
   if (change) $('scroll').scrollTop = 0;
-  if (t === 'radar') { $('radar').prepend($('filters')); snap(0); cat = change && back === 'night' ? 'bars' : cat; } else { $('scroll').prepend($('filters')); if (step === 0) snap(1); }
+  if (t === 'radar') { $('radar').prepend($('filters')); snap(0); cat = change && back === 'search' && rub ? rub : cat; } else { $('finder').after($('filters')); if (step === 0) snap(1); }
   if (t === 'saved') details(saved.map(p => p.id)).catch(() => {});
-  if (t === 'night') moreBars();
+  if (party()) moreBars();
   if (t === 'saved') status(saved.length === 1 ? '1 gemerkter Ort' : saved.length + ' gemerkte Orte');
-  else if (state === 'idle') status('Tippt auf „Standort“, dann seht ihr, was es bei euch gibt.'); else summary();
+  else if (state === 'idle') status(t === 'search' ? 'Wonach ist euch?' : 'Was gibt es bei euch in der Nähe?'); else summary();
   draw(true);
 }
 document.querySelectorAll('nav [data-tab]').forEach(b => b.onclick = () => {
   const t = b.dataset.tab;
   if (t === 'radar') startCompass();
-  if ((t === 'radar' || t === 'night') && !center) locate();
-  if (t === tab && t !== 'radar') return snap(step === 2 ? 1 : 2);
+  if (t === 'radar' && !center) locate();
+  // Noch einmal auf „In der Nähe“: zurück zum eigenen Standort. Auf „Suche“: zurück zu den Rubriken.
+  if (t === 'near' && (!own || t === tab)) locate();
+  if (t === 'search' && t === tab) { rub = find = $('q').value = ''; $('scroll').scrollTop = 0; }
   tabTo(t);
 });
 

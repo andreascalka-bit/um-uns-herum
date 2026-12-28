@@ -14,7 +14,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
 <div id="map" aria-label="Karte"></div>
@@ -22,20 +22,20 @@
 <header>
   <div class="top">
     <h1>Um uns herum</h1>
-    <button id="locate" aria-label="Meinen Standort bestimmen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.8" class="full"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/></svg><span>Standort</span></button>
-  </div>
-  <div class="under">
     <p id="sun" hidden></p>
   </div>
 </header>
+<button id="locate" aria-label="Meinen Standort bestimmen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.8" class="full"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/></svg></button>
 <button id="here" hidden>Hier suchen</button>
 
 <section id="sheet" aria-label="Orte">
-  <button id="grip" aria-label="Liste größer oder kleiner ziehen"><i></i><span id="status" role="status">Tippt auf „Standort“, dann seht ihr, was es bei euch gibt.</span></button>
+  <button id="grip" aria-label="Liste größer oder kleiner ziehen"><i></i><span id="status" role="status">Was gibt es bei euch in der Nähe?</span></button>
   <div id="scroll">
+    <div id="finder" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.500 15.500 5 5"/></svg><input id="q" type="search" placeholder="Name, Straße oder Art" aria-label="Orte suchen" autocomplete="off" autocorrect="off" enterkeyhint="search"><button id="clear" aria-label="Suche leeren" hidden><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
     <div id="filters" class="chips" aria-label="Rubriken"></div>
     <div id="how" class="chips how" aria-label="Weitere Filter" hidden></div>
     <a id="tonight" target="_blank" rel="noopener" hidden></a>
+    <div id="rubs" aria-label="Rubriken" hidden></div>
     <div id="savedbar" class="savedbar" hidden>
       <button id="sharelist">Liste schicken</button>
       <button id="importlist">Liste einfügen</button>
@@ -55,10 +55,10 @@
 
 <nav aria-label="Ansicht">
   <svg id="wave" aria-hidden="true"><path/></svg><i id="ball" aria-hidden="true"></i>
-  <button data-tab="near" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M12 21.5s-7-6.2-7-11.7a7 7 0 0 1 14 0c0 5.5-7 11.7-7 11.7z"/><circle cx="12" cy="9.8" r="2.4"/></svg>Nähe</button>
+  <button data-tab="near" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M12 21.5s-7-6.2-7-11.7a7 7 0 0 1 14 0c0 5.5-7 11.7-7 11.7z"/><circle cx="12" cy="9.8" r="2.4"/></svg>In der Nähe</button>
   <button data-tab="radar" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="4.8"/><path d="M12 12 18.7 5.3"/></svg>Radar</button>
   <button id="dice" aria-label="Überrasch uns mit einem Ort"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><g class="full"><circle cx="8.3" cy="8.3" r="1.4"/><circle cx="15.7" cy="8.3" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="8.3" cy="15.7" r="1.4"/><circle cx="15.7" cy="15.7" r="1.4"/></g></svg>Zufall</button>
-  <button data-tab="night" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 4h16l-8 9zM12 13v7M8 20.5h8M7 7.5h10"/></svg>Nightlife</button>
+  <button data-tab="search" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>Suche</button>
   <button data-tab="saved" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4.7L6 21z"/></svg>Merkliste</button>
 </nav>
 
@@ -92,14 +92,14 @@
 </dialog>
 <div id="toast" role="status"></div>
 <script src="vendor/maplibre-gl.js"></script>
-<script src="highlights.js?v=7"></script>
-<script src="bars.js?v=7"></script>
-<script src="logic.js?v=7"></script>
-<script src="karte.js?v=7"></script>
-<script src="infos.js?v=7"></script>
-<script src="bilder.js?v=7"></script>
-<script src="nachtleben.js?v=7"></script>
-<script src="extra.js?v=7"></script>
-<script src="app.js?v=7"></script>
+<script src="highlights.js?v=8"></script>
+<script src="bars.js?v=8"></script>
+<script src="logic.js?v=8"></script>
+<script src="karte.js?v=8"></script>
+<script src="infos.js?v=8"></script>
+<script src="bilder.js?v=8"></script>
+<script src="nachtleben.js?v=8"></script>
+<script src="extra.js?v=8"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

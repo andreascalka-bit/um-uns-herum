@@ -57,6 +57,6 @@ const Nacht = (() => {
     { file: 'data/kapstadt.json', box: [-34.40, 18.28, -33.70, 19.00], events: 'https://de.ra.co/events/za/capetown', name: 'Kapstadt' }
   ];
   const city = c => CITY.find(x => c.lat > x.box[0] && c.lat < x.box[2] && c.lon > x.box[1] && c.lon < x.box[3]);
-  return { WHAT, HOW, status, filter, label, extras, own, unpack, city };
+  return { WHAT, HOW, status, filter, label, extras, own, unpack, city, CITY };
 })();
 if (typeof module !== 'undefined') module.exports = Nacht;
