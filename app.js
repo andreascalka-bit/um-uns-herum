@@ -9,9 +9,11 @@ let center = null;         // Punkt, um den gesucht wird
 let tab = 'near', radius = load('radius', 10000), cat = 'alle';
 let near = [], state = 'idle', run = 0, current = null, mapMoved = false;
 let saved = load('saved', []);
-const info = new Map();    // pageid -> {thumb, file, de, desc}
-const picks = [...HIGHLIGHTS, ...BARS].map(h => ({ ...h, top: true }));
+const info = new Map();    // pageid -> {thumb, file, de, desc (englisch, für die Einordnung), text (deutsch, für die Anzeige)}
+const picks = [...HIGHLIGHTS, ...ALL_BARS].map(h => ({ ...h, top: true }));
+const capeTown = picks.filter(p => p.city !== 'Berlin');
 const pickById = new Map(picks.map(t => [t.id, t]));
+let noClubs = false;       // Club-Suche zuletzt fehlgeschlagen?
 let own = false;           // wird um den eigenen Standort gesucht?
 let live = null;           // { watch, cats, range, seen } solange der Live-Modus läuft
 
@@ -32,12 +34,37 @@ async function api(base, params) {
   }
 }
 
+// Clubs an jedem Ort. Der Dienst ist kostenlos und geteilt: ein Versuch pro Gegend, Standort nur auf etwa 1 km genau.
+const areas = new Map();
+async function clubs(c) {
+  const lat = c.lat.toFixed(2), lon = c.lon.toFixed(2), key = lat + ',' + lon;
+  if (!areas.has(key)) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 10000);
+    try {
+      const res = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&radius=10&limit=50&osm_tag=amenity:nightclub&lang=de`, { signal: ctl.signal });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      areas.set(key, Logic.clubs(await res.json(), ALL_BARS));
+    } finally { clearTimeout(timer); }
+  }
+  return areas.get(key);
+}
+
+// Deutsche Kurzbeschreibungen. Fehlen sie, steht dort nur die Rubrik statt englischem Text.
+async function german(ids) {
+  const byTitle = new Map(ids.map(i => [info.get(i)?.de, i]).filter(x => x[0]));
+  if (!byTitle.size) return;
+  const j = await api(API_DE, { titles: [...byTitle.keys()].join('|'), prop: 'description' });
+  for (const p of j.query?.pages || []) { const d = info.get(byTitle.get(p.title)); if (d) d.text = p.description || ''; }
+  draw();
+}
+
 async function details(ids) {
   const need = ids.filter(i => i > 0 && !info.has(i));
   for (let i = 0; i < need.length; i += 50) {
     const j = await api(API, { pageids: need.slice(i, i + 50).join('|'), prop: 'description|pageimages|langlinks', piprop: 'thumbnail|name', pithumbsize: '480', pilimit: '50', lllang: 'de', lllimit: '500' });
     for (const p of j.query?.pages || []) info.set(p.pageid, { thumb: p.thumbnail?.source || '', file: p.pageimage || '', de: p.langlinks?.[0]?.title || '', desc: p.description || '' });
     draw();
+    german(need.slice(i, i + 50)).catch(() => {});
   }
 }
 
@@ -47,6 +74,8 @@ async function search(c, quiet) {
   // Handverlesene Ziele stehen sofort da, auch ohne Netz. Im Live-Modus bleibt die alte Liste, bis die neue fertig ist.
   const found = picks.filter(p => Logic.dist(c, p) <= 10000);
   if (!quiet) { near = found; state = 'loading'; draw(); status('Suche Sehenswertes …'); }
+  noClubs = false;
+  const extra = clubs(c).then(l => { if (my === run) { found.push(...l); draw(); } }, () => { if (my === run) noClubs = true; });
   try {
     const j = await api(API, { list: 'geosearch', gscoord: c.lat.toFixed(4) + '|' + c.lon.toFixed(4), gsradius: '10000', gslimit: '500' });
     if (my !== run) return;
@@ -62,8 +91,11 @@ async function search(c, quiet) {
       }
       draw();
     }
+    await extra;
+    if (my !== run) return;
     near = found; state = 'done';
   } catch (e) {
+    await extra;
     if (my !== run) return;
     if (quiet) { near = [...new Map([...near, ...found].map(p => [p.id, p])).values()]; center = prev; }
     else state = 'error';
@@ -75,10 +107,10 @@ async function search(c, quiet) {
 
 function status(t) { $('status').textContent = t; }
 function summary() {
-  if (state === 'error') return status('Wikipedia ist gerade nicht erreichbar. Ihr seht nur die ausgewählten Ziele.');
+  if (state === 'error') return status('Wikipedia ist gerade nicht erreichbar. Ihr seht nur Clubs und ausgewählte Ziele.');
   if (state !== 'done') return;
   const n = visible().length, where = own ? 'um euch' : 'um diesen Punkt';
-  if (tab === 'near') status(n === 1 ? `1 Ort im Umkreis von ${radius / 1000} km ${where}` : `${n} Orte im Umkreis von ${radius / 1000} km ${where}`);
+  if (tab === 'near') status(`${n} ${n === 1 ? 'Ort' : 'Orte'} im Umkreis von ${radius / 1000} km ${where}` + (noClubs ? '. Weitere Clubs ließen sich gerade nicht laden.' : ''));
 }
 
 function locate() {
@@ -101,7 +133,7 @@ function denied(t) { status('Kein Standort'); $('notice').textContent = t; $('no
 const ref = () => pos || center;
 const base = () => live && pos ? pos : center;
 function visible() {
-  let a = tab === 'near' ? near.filter(p => Logic.dist(base(), p) <= radius) : tab === 'top' ? picks : saved;
+  let a = tab === 'near' ? near.filter(p => Logic.dist(base(), p) <= radius) : tab === 'top' ? capeTown : saved;
   if (tab !== 'saved' && cat !== 'alle') a = a.filter(p => p.cat === cat);
   const r = tab === 'near' ? base() : ref();
   if (r) a = a.map(p => [Logic.dist(r, p), p]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
@@ -132,7 +164,7 @@ function render(fit) {
     let pic;
     if (src) { pic = el('img', 'pic'); pic.alt = ''; pic.loading = 'lazy'; pic.src = src; pic.onerror = () => { pic.replaceWith(el('span', 'pic ph', p.name[0])); }; }
     else pic = el('span', 'pic ph', p.name[0]);
-    const mid = el('span'); mid.append(el('span', 't', p.name), el('span', 's', p.text || (catName(p.cat) + (d?.desc ? ' · ' + d.desc : ''))));
+    const mid = el('span'); mid.append(el('span', 't', p.name), el('span', 's', p.text || (catName(p.cat) + (d?.text ? ' · ' + d.text : ''))));
     b.append(pic, mid, el('span', 'd', r ? Logic.fmt(Logic.dist(r, p)) : ''));
     b.onclick = () => open(p); li.append(b); return li;
   }));
@@ -162,7 +194,7 @@ $('here').onclick = () => { const c = map.getCenter().wrap(); $('here').hidden =
 function tabTo(t) {
   tab = t; cat = 'alle';
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === t));
-  if (t !== 'near') details((t === 'top' ? picks : saved).map(p => p.id)).catch(() => {});
+  if (t !== 'near') details((t === 'top' ? capeTown : saved).map(p => p.id)).catch(() => {});
   if (t === 'top') status('Ausgewählte Ziele in und um Kapstadt'); else if (t === 'saved') status(saved.length === 1 ? '1 gemerkter Ort' : saved.length + ' gemerkte Orte');
   else if (state === 'idle') status('Tippt auf „Standort“, dann seht ihr, was es bei euch gibt.'); else summary();
   draw(true);
@@ -170,19 +202,19 @@ function tabTo(t) {
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => tabTo(b.dataset.tab));
 
 // Einzelner Ort
-const wikiUrl = p => { if (p.src) return p.src; const de = info.get(p.id)?.de; return de ? 'https://de.wikipedia.org/wiki/' + encodeURIComponent(de) : 'https://en.wikipedia.org/?curid=' + p.id; };
-const place = p => p.addr ? encodeURIComponent(`${p.name}, ${p.addr}, Cape Town`) : `${p.lat},${p.lon}`;
+const wikiUrl = p => { if (p.src) return p.src; if (Logic.isOsm(p.id)) return Logic.osmUrl(p.id); const de = info.get(p.id)?.de; return de ? 'https://de.wikipedia.org/wiki/' + encodeURIComponent(de) : 'https://en.wikipedia.org/?curid=' + p.id; };
+const place = p => p.addr && !Logic.isOsm(p.id) ? encodeURIComponent(`${p.name}, ${p.addr}, ${p.city || 'Cape Town'}`) : `${p.lat},${p.lon}`;
 async function open(p) {
   current = p;
   const paint = () => {
     const d = info.get(p.id), src = safeImg(d?.thumb);
     $('d-photo').hidden = !src; if (src) { $('d-img').src = src; $('d-photo').href = 'https://en.wikipedia.org/wiki/File:' + encodeURIComponent(d.file); }
     $('d-credit').textContent = src ? ' · Foto antippen für Urheber und Lizenz' : '';
-    $('d-wiki').href = wikiUrl(p); $('d-wiki').textContent = p.src ? 'Empfohlen von ' + new URL(p.src).hostname.replace('www.', '') : 'Bei Wikipedia weiterlesen';
+    $('d-wiki').href = wikiUrl(p); $('d-wiki').textContent = p.src ? 'Empfohlen von ' + new URL(p.src).hostname.replace('www.', '') : Logic.isOsm(p.id) ? 'Eintrag bei OpenStreetMap' : 'Bei Wikipedia weiterlesen';
   };
   $('d-title').textContent = p.name;
   $('d-meta').textContent = [catName(p.cat), ref() ? Logic.fmt(Logic.dist(ref(), p)) + ' Luftlinie' : ''].filter(Boolean).join(' · ');
-  $('d-text').textContent = p.text ? p.text + (p.addr ? '\n\n' + p.addr + (p.ca ? ' (Punkt auf der Karte ungefähr)' : '') : '') : 'Beschreibung wird geladen …';
+  $('d-text').textContent = p.text ? p.text + (Logic.isOsm(p.id) ? '\n\nAus OpenStreetMap, nicht von uns ausgewählt. Schaut vorher nach, was dort läuft und ob offen ist.' : '') + (p.addr ? '\n\n' + p.addr + (p.ca ? ' (Punkt auf der Karte ungefähr)' : '') : '') : 'Beschreibung wird geladen …';
   $('d-route').href = `https://www.google.com/maps/dir/?api=1&destination=${place(p)}`;
   mark(); paint(); $('detail').showModal(); $('detail').scrollTop = 0;
   try {
@@ -210,7 +242,7 @@ $('d-share').onclick = () => share(current.name, `${current.name}\nhttps://www.g
 $('sharelist').onclick = () => share('Unsere Merkliste', `Unsere Merkliste: ${saved.map(s => s.name).join(', ')}\n${location.href.split('#')[0]}#liste-${Logic.encode(saved)}`);
 $('importlist').onclick = () => { $('p-text').value = ''; $('paste').showModal(); };
 function merge(rows) {
-  const add = rows.filter((r, i) => (r.id > 0 || pickById.has(r.id)) && !isSaved(r) && rows.findIndex(x => x.id === r.id) === i).map(r => ({ ...r, ...(pickById.get(r.id) || {}) }));
+  const add = rows.filter((r, i) => (r.id > 0 || pickById.has(r.id) || Logic.isOsm(r.id)) && !isSaved(r) && rows.findIndex(x => x.id === r.id) === i).map(r => ({ ...r, ...(Logic.isOsm(r.id) ? { cat: 'bars', text: Logic.CLUB } : {}), ...(pickById.get(r.id) || {}) }));
   saved = [...saved, ...add]; store('saved', saved); tabTo('saved');
   toast(add.length === 1 ? '1 Ort übernommen' : add.length ? add.length + ' Orte übernommen' : 'Alles schon auf der Liste');
 }
@@ -265,8 +297,8 @@ function onMove(g) {
 }
 function check() {
   if (!live || !pos) return;
-  // Bei Wikipedia-Orten nur melden, was ein Foto hat, sonst klingelt es bei jeder Gedenktafel.
-  const good = near.filter(p => p.top || info.get(p.id)?.thumb);
+  // Clubs immer melden. Bei Wikipedia-Orten nur melden, was ein Foto hat, sonst klingelt es bei jeder Gedenktafel.
+  const good = near.filter(p => p.top || p.cat === 'bars' || info.get(p.id)?.thumb);
   const h = Logic.hits(pos, good, live.cats, live.range, live.seen, accuracy);
   if (!h.length) return;
   h.forEach(p => live.seen.add(p.id));

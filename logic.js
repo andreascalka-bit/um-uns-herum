@@ -35,6 +35,31 @@ const Logic = (() => {
     if (accuracy > Math.max(150, range)) return [];
     return places.filter(p => cats.includes(p.cat) && !seen.has(p.id)).map(p => [dist(here, p), p]).filter(x => x[0] <= range).sort((a, b) => a[0] - b[0]).map(x => x[1]);
   }
+  // Clubs aus OpenStreetMap (über die Photon-Suche). Rotlicht und Karaoke sind dort auch als "nightclub" eingetragen.
+  const NOCLUB = /table ?-?dance|lap ?-?dance|strip|gentlem|pussy|swinger|eroti[ck]|escort|bordell|brothel|\bfkk\b|adult|\bktv\b|karaoke|frivol|teazers|mavericks|sauna|event ?location|shisha|hookah/i;
+  const norm = s => s.normalize('NFD').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/\b(club|berlin|bar|cape town)\b/g, '').replace(/ |club$/g, '');
+  function same(a, b) {
+    const x = norm(a.name), y = norm(b.name);
+    if (!x || !y) return false;
+    return x === y ? dist(a, b) < 300 : Math.min(x.length, y.length) > 3 && (x.includes(y) || y.includes(x)) && dist(a, b) < 150;
+  }
+  const TYPES = ['N', 'W', 'R'];
+  const osmId = (t, id) => -(id * 4 + TYPES.indexOf(t) + 1000);
+  const isOsm = id => id <= -1000;
+  function osmUrl(id) { const n = -id - 1000; return `https://www.openstreetmap.org/${['node', 'way', 'relation'][n % 4] || 'node'}/${Math.floor(n / 4)}`; }
+  const CLUB = 'Club ohne Bewertung';
+  function clubs(json, known) {
+    const out = [];
+    for (const f of json?.features || []) {
+      const p = f.properties || {}, [lon, lat] = f.geometry?.coordinates || [];
+      if (typeof p.name !== 'string' || !p.name || NOCLUB.test(p.name) || !okNum(lat, 90) || !okNum(lon, 180) || !TYPES.includes(p.osm_type) || !Number.isInteger(p.osm_id)) continue;
+      const c = { id: osmId(p.osm_type, p.osm_id), name: p.name.slice(0, 120), lat, lon, cat: 'bars', text: [CLUB, p.district || p.city].filter(Boolean).join(' · ') };
+      const street = [p.street, p.housenumber].filter(Boolean).join(' '), city = [p.postcode, p.city].filter(Boolean).join(' ');
+      if (street) c.addr = [street, city].filter(Boolean).join(', ');
+      if (![...known, ...out].some(k => same(k, c))) out.push(c);
+    }
+    return out;
+  }
   const okNum = (n, max) => typeof n === 'number' && isFinite(n) && Math.abs(n) <= max;
   function encode(places) {
     const bytes = new TextEncoder().encode(JSON.stringify(places.map(p => [p.id, p.name, +p.lat.toFixed(5), +p.lon.toFixed(5), p.en || ''])));
@@ -50,6 +75,6 @@ const Logic = (() => {
         .slice(0, 300).map(r => ({ id: r[0], name: r[1].slice(0, 120), lat: r[2], lon: r[3], en: typeof r[4] === 'string' ? r[4].slice(0, 200) : '' }));
     } catch { return null; }
   }
-  return { CATS, category, dist, fmt, hits, encode, decode };
+  return { CATS, CLUB, category, dist, fmt, hits, clubs, isOsm, osmUrl, encode, decode };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;
