@@ -42,7 +42,7 @@ const Logic = (() => {
   const osmId = (t, id) => -(id * 4 + TYPES.indexOf(t) + 1000);
   const isOsm = id => id <= -1000;
   function osmUrl(id) { const n = -id - 1000; return `https://www.openstreetmap.org/${['node', 'way', 'relation'][n % 4] || 'node'}/${Math.floor(n / 4)}`; }
-  const CLUB = 'Club ohne Bewertung';
+  const CLUB = 'Aus OpenStreetMap';
   function clubs(json, known) {
     const out = [];
     for (const f of json?.features || []) {
@@ -70,6 +70,6 @@ const Logic = (() => {
         .slice(0, 300).map(r => ({ id: r[0], name: r[1].slice(0, 120), lat: r[2], lon: r[3], en: typeof r[4] === 'string' ? r[4].slice(0, 200) : '' }));
     } catch { return null; }
   }
-  return { CATS, CLUB, category, dist, fmt, clubs, isOsm, osmUrl, encode, decode };
+  return { CATS, CLUB, NOCLUB, same, osmId, category, dist, fmt, clubs, isOsm, osmUrl, encode, decode };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;

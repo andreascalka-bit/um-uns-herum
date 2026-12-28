@@ -10,8 +10,9 @@ let tab = 'near', sel = null, heading = null, radius = load('radius', 10000), ca
 let near = [], state = 'idle', run = 0, current = null, mapMoved = false;
 let saved = load('saved', []);
 const info = new Map();    // pageid -> {thumb, file, de, desc (englisch, für die Einordnung), text (deutsch, für die Anzeige)}
-const picks = [...HIGHLIGHTS, ...ALL_BARS].map(h => ({ ...h, top: true }));
-const capeTown = picks.filter(p => p.city !== 'Berlin');
+const picks = [...HIGHLIGHTS, ...ALL_BARS.map(Nacht.own)].map(h => ({ ...h, top: true }));
+let night = [];            // alles fürs Nachtleben, near enthält davon nur die Highlights
+let what = ['highlights'], how = [];
 const pickById = new Map(picks.map(t => [t.id, t]));
 let noClubs = false;       // Club-Suche zuletzt fehlgeschlagen?
 let own = false;           // wird um den eigenen Standort gesucht?
@@ -35,17 +36,30 @@ async function api(base, params) {
 
 // Clubs an jedem Ort. Der Dienst ist kostenlos und geteilt: ein Versuch pro Gegend, Standort nur auf etwa 1 km genau.
 const areas = new Map();
-async function clubs(c) {
-  const lat = c.lat.toFixed(2), lon = c.lon.toFixed(2), key = lat + ',' + lon;
+async function photon(c, tag) {
+  const lat = c.lat.toFixed(2), lon = c.lon.toFixed(2), key = tag + lat + ',' + lon;
   if (!areas.has(key)) {
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 10000);
     try {
-      const res = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&radius=10&limit=50&osm_tag=amenity:nightclub&lang=de`, { signal: ctl.signal });
+      const res = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&radius=10&limit=50&osm_tag=amenity:${tag}&lang=de`, { signal: ctl.signal });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      areas.set(key, Logic.clubs(await res.json(), ALL_BARS));
+      const kind = { nightclub: 'c', bar: 'b', pub: 'k', biergarten: 'g' }[tag];
+      areas.set(key, Logic.clubs(await res.json(), ALL_BARS).map(p => ({ ...p, kind, flags: kind === 'g' ? 'ox' : '' })));
     } finally { clearTimeout(timer); }
   }
   return areas.get(key);
+}
+// Berlin und Kapstadt liegen fertig bei der App, sonst kommen Clubs von Photon und Bars erst, wenn jemand sie auswählt.
+const cities = new Map();
+async function nightlife(c) {
+  const t = Nacht.city(c); if (!t) return photon(c, 'nightclub');
+  if (!cities.has(t.file)) { const res = await fetch(t.file); if (!res.ok) throw new Error('HTTP ' + res.status); cities.set(t.file, Nacht.unpack(await res.json(), picks)); }
+  return cities.get(t.file).filter(p => Logic.dist(c, p) <= 10000);
+}
+async function moreBars() {
+  const c = center, my = run; if (!c || Nacht.city(c)) return;
+  const need = new Set(); for (const w of what) for (const t of { alles: ['bar', 'pub', 'biergarten'], bars: ['bar'], kneipen: ['pub'], bier: ['biergarten'], cocktails: ['bar'] }[w] || []) need.add(t);
+  for (const t of need) try { const l = await photon(c, t); if (my !== run) return; const ids = new Set(night.map(p => p.id)); night.push(...l.filter(p => !ids.has(p.id))); draw(); summary(); } catch { toast('Bars ließen sich gerade nicht laden'); return; }
 }
 
 // Deutsche Kurzbeschreibungen. Fehlen sie, steht dort nur die Rubrik statt englischem Text.
@@ -72,9 +86,9 @@ async function search(c) {
   center = c;
   // Handverlesene Ziele stehen sofort da, auch ohne Netz.
   const found = picks.filter(p => Logic.dist(c, p) <= 10000);
-  near = found; state = 'loading'; draw(); status('Suche Sehenswertes …');
+  near = found; night = found.filter(p => p.cat === 'bars'); state = 'loading'; draw(); status('Suche Sehenswertes …');
   noClubs = false;
-  const extra = clubs(c).then(l => { if (my === run) { found.push(...l); draw(); } }, () => { if (my === run) noClubs = true; });
+  const extra = nightlife(c).then(l => { if (my !== run) return; night.push(...l); found.push(...l.filter(Nacht.WHAT[0][2])); draw(); summary(); if (tab === 'night') moreBars(); }, () => { if (my === run) noClubs = true; });
   try {
     const j = await api(API, { list: 'geosearch', gscoord: c.lat.toFixed(4) + '|' + c.lon.toFixed(4), gsradius: '10000', gslimit: '500' });
     if (my !== run) return;
@@ -103,7 +117,8 @@ async function search(c) {
 
 function status(t) { $('status').textContent = t; }
 function summary() {
-  if (state === 'error') return status('Wikipedia ist gerade nicht erreichbar. Ihr seht nur Clubs und ausgewählte Ziele.');
+  if (state === 'error' && tab !== 'night') return status('Wikipedia ist gerade nicht erreichbar. Ihr seht nur Clubs und ausgewählte Ziele.');
+  if (tab === 'night' && center) { const n = visible().length; return status(`Nachtleben: ${n} ${n === 1 ? 'Ort' : 'Orte'} im Umkreis von ${radius / 1000} km` + (noClubs ? '. Mehr ließ sich gerade nicht laden.' : '')); }
   if (state !== 'done') return;
   const n = visible().length, where = own ? 'um euch' : 'um diesen Punkt';
   if (tab === 'near' || tab === 'radar') status(`${n} ${n === 1 ? 'Ort' : 'Orte'} im Umkreis von ${radius / 1000} km ${where}` + (noClubs ? '. Weitere Clubs ließen sich gerade nicht laden.' : ''));
@@ -116,7 +131,7 @@ function locate() {
     $('locate').disabled = false; $('locate').classList.remove('busy'); $('notice').hidden = true;
     pos = { lat: g.coords.latitude, lon: g.coords.longitude };
     store('ok', true); mapMoved = false; $('here').hidden = true;
-    own = true; sunline(); if (tab !== 'radar') tabTo('near'); search(pos);
+    own = true; sunline(); if (tab !== 'radar' && tab !== 'night') tabTo('near'); store('last', { lat: +pos.lat.toFixed(2), lon: +pos.lon.toFixed(2) }); search(pos);
   }, e => {
     $('locate').disabled = false; $('locate').classList.remove('busy');
     if (e.code === 1) { store('ok', false); denied('Der Standort ist für diese App nicht freigegeben.\n\niPhone: Einstellungen, Datenschutz & Sicherheit, Ortungsdienste, „Safari-Websites“ auf „Beim Verwenden“ stellen. Danach die App neu öffnen.\n\nAndroid: In Chrome auf das Symbol links neben der Adresse tippen und den Standort erlauben.\n\nOhne Freigabe könnt ihr die Karte verschieben und „Hier suchen“ tippen.'); }
@@ -127,9 +142,10 @@ function denied(t) { snap(1); if (tab === 'radar') tabTo('near'); status('Kein S
 
 const ref = () => pos || center;
 function visible() {
-  let a = tab === 'near' || tab === 'radar' ? near.filter(p => Logic.dist(center, p) <= radius) : tab === 'top' ? capeTown : saved;
-  if (tab !== 'saved' && cat !== 'alle') a = a.filter(p => p.cat === cat);
-  const r = tab === 'near' || tab === 'radar' ? center : ref();
+  let a = tab === 'saved' ? saved : (tab === 'night' ? night : near).filter(p => Logic.dist(center, p) <= radius && (tab !== 'near' || p.cat !== 'bars' || p.top));
+  if (tab === 'night') a = Nacht.filter(a, what, how, new Date());
+  else if (tab !== 'saved' && cat !== 'alle') a = a.filter(p => p.cat === cat);
+  const r = tab === 'saved' ? ref() : center;
   if (r) a = a.map(p => [Logic.dist(r, p), p]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
   return a;
 }
@@ -137,6 +153,7 @@ function visible() {
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const svg = (tag, at, text) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in at) e.setAttribute(k, at[k]); if (text != null) e.textContent = text; return e; };
 const icon = c => { const s = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); s.append(svg('path', { d: Extra.ICONS[c] || Extra.ICONS.mehr })); return s; };
+const look = p => ({ c: 'club', d: 'club', m: 'live', k: 'kneipe', g: 'kneipe' })[p.kind] || p.cat;
 const catName = id => (Logic.CATS.find(c => c[0] === id) || [])[1] || '';
 const safeImg = u => /^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(u || '') ? u : '';
 const calm = matchMedia('(prefers-reduced-motion:reduce)');
@@ -144,16 +161,29 @@ const soft = fn => document.startViewTransition && !calm.matches ? document.star
 
 function chip(text, on, fn, c) { const b = el('button', '', text); if (c) b.prepend(icon(c)); b.setAttribute('aria-pressed', on); b.onclick = fn; return b; }
 function drawFilters() {
-  const f = $('filters'), x = f.scrollLeft; f.replaceChildren(); f.hidden = tab === 'saved';
-  if (tab === 'near' || tab === 'radar') f.append(chip(radius / 1000 + ' km', true, () => { radius = { 1000: 3000, 3000: 10000 }[radius] || 1000; store('radius', radius); draw(true); summary(); }));
-  if (f.firstChild) { f.firstChild.className = 'dist'; f.firstChild.removeAttribute('aria-pressed'); f.firstChild.setAttribute('aria-label', `Umkreis ${radius / 1000} km, tippen zum Ändern`); }
-  f.append(chip('Alles', cat === 'alle', () => { cat = 'alle'; draw(true); summary(); }));
-  for (const [id, name] of Logic.CATS) f.append(chip(name, cat === id, () => { cat = cat === id ? 'alle' : id; draw(true); summary(); }, id));
-  f.scrollLeft = x;
+  const f = $('filters'), h = $('how'), x = f.scrollLeft, y = h.scrollLeft; f.replaceChildren(); h.replaceChildren(); f.hidden = tab === 'saved'; h.hidden = $('tonight').hidden = tab !== 'night';
+  if (tab === 'saved') return;
+  const again = () => { draw(true); summary(); };
+  const far = chip(radius / 1000 + ' km', true, () => { radius = { 1000: 3000, 3000: 10000 }[radius] || 1000; store('radius', radius); again(); });
+  far.className = 'dist'; far.removeAttribute('aria-pressed'); far.setAttribute('aria-label', `Umkreis ${radius / 1000} km, tippen zum Ändern`); f.append(far);
+  if (tab === 'night') {
+    // Obere Reihe: mehrere Rubriken zusammen möglich. Untere Reihe: grenzt weiter ein.
+    for (const [id, name] of Nacht.WHAT) f.append(chip(name, what.includes(id), () => {
+      if (id === 'highlights' || id === 'alles') what = [id];
+      else { what = what.filter(w => w !== 'highlights' && w !== 'alles'); what = what.includes(id) ? what.filter(w => w !== id) : [...what, id]; if (!what.length) what = ['highlights']; }
+      again(); moreBars();
+    }));
+    for (const [id, name] of Nacht.HOW) h.append(chip(name, how.includes(id), () => { how = how.includes(id) ? how.filter(w => w !== id) : [...how, id]; again(); }));
+    const t = center && Nacht.city(center); $('tonight').hidden = !t; if (t) { $('tonight').href = t.events; $('tonight').textContent = `Partys in ${t.name} bei Resident Advisor`; }
+  } else {
+    f.append(chip('Alles', cat === 'alle', () => { cat = 'alle'; again(); }));
+    for (const [id, name] of Logic.CATS) if (id !== 'bars' || tab === 'radar') f.append(chip(name, cat === id, () => { cat = cat === id ? 'alle' : id; again(); }, id));
+  }
+  f.scrollLeft = x; h.scrollLeft = y;
 }
 function picture(p) {
   const src = safeImg(info.get(p.id)?.thumb), box = el('span', 'pic');
-  box.append(icon(p.cat));
+  box.append(icon(look(p)));
   if (src) { const i = el('img'); i.alt = ''; i.loading = 'lazy'; i.src = src; i.onerror = () => i.remove(); box.append(i); }
   return box;
 }
@@ -163,10 +193,12 @@ function arrow(p) {
   s.append(svg('path', { d: 'M12 2.5 18.5 21 12 16.5 5.5 21z' })); s.dataset.b = b; s.style.rotate = b - (heading || 0) + 'deg'; return s;
 }
 
+const sort = p => p.kind ? Nacht.label(p) : catName(p.cat) || 'Gemerkt';
 // Vorderseite einer Karte: Foto oder Symbol, Rubrik, Name, Entfernung
 function face(b, p, r) {
   const mid = el('span', 'mid'), far = el('span', 'd', r ? Logic.fmt(Logic.dist(r, p)) : ''); if (pos) far.prepend(arrow(p));
-  mid.append(el('span', 's', catName(p.cat) || 'Gemerkt'), el('span', 't', p.name), far); b.append(picture(p), mid);
+  mid.append(el('span', 's', sort(p)), el('span', 't', p.name), far);
+  const h = p.plan && Nacht.status(p, new Date()); if (h) far.append(el('span', h.open ? 'open' : 'shut', h.text)); b.append(picture(p), mid);
 }
 function heart(p) {
   const b = el('button', 'heart'), s = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); s.append(svg('path', { d: 'M12 20.5S3 15 3 8.8A4.800 4.800 0 0 1 12 6.500a4.800 4.800 0 0 1 9 2.300C21 15 12 20.5 12 20.5z'.replace(/(\.\d)00/g, '$1') }));
@@ -224,7 +256,7 @@ function render(fit) {
   $('savedbar').hidden = tab !== 'saved'; $('sharelist').disabled = !saved.length;
   const items = visible();
   if (tab === 'radar') { radarDraw(items); pins(items, fit); return; }
-  const r = tab === 'near' ? center : ref(), ul = $('list');
+  const r = tab === 'saved' ? ref() : center, ul = $('list');
   const top = tab === 'saved' ? [] : items.filter(p => p.top || info.get(p.id)?.thumb).slice(0, 6), pile = top.length > 2 ? top : [];
   stackDraw(pile, r);
   ul.classList.toggle('in', !!fit);
@@ -233,39 +265,53 @@ function render(fit) {
     face(b, p, r); b.onclick = () => open(p, b); li.append(b, heart(p)); return li;
   }));
   if (!items.length) {
-    const t = tab === 'saved' ? 'Noch nichts gemerkt. Öffnet einen Ort und tippt auf „Merken“.' : state === 'loading' ? 'Orte werden geladen …' : state === 'done' ? 'Hier ist nichts dabei. Wählt einen größeren Umkreis oder „Alles“.' : state === 'error' ? 'Hier steht gerade nichts bereit. Tippt noch einmal auf „Standort“, sobald ihr Netz habt.' : 'Noch kein Standort. Tippt oben auf „Standort“, oder verschiebt die Karte und tippt auf „Hier suchen“.';
+    const t = tab === 'saved' ? 'Noch nichts gemerkt. Öffnet einen Ort und tippt auf „Merken“.' : state === 'loading' ? 'Orte werden geladen …' : state === 'done' ? (tab === 'night' && how.some(h => h !== 'rein' && h !== 'frei') && !Nacht.city(center) ? 'Öffnungszeiten, draußen und ähnliche Angaben kenne ich bisher nur für Berlin und Kapstadt.' : 'Hier ist nichts dabei. Wählt einen größeren Umkreis oder weniger Filter.') : state === 'error' ? 'Hier steht gerade nichts bereit. Tippt noch einmal auf „Standort“, sobald ihr Netz habt.' : 'Noch kein Standort. Tippt oben auf „Standort“, oder verschiebt die Karte und tippt auf „Hier suchen“.';
     const li = el('li'); li.append(el('p', 'notice', t)); ul.append(li);
   }
   pins(items, fit);
 }
 
-// Karte
-const map = L.map('map', { zoomControl: false, attributionControl: false }).setView([-33.98, 18.43], 10);
-L.control.attribution({ position: 'topright', prefix: '' }).addTo(map);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
-const layer = L.layerGroup().addTo(map);
-let pinned = [];
+// Karte: MapLibre zeichnet Vektoren, deshalb bleibt sie in jeder Größe scharf. Ohne WebGL läuft die App ohne Karte weiter.
+let map = null;
+try {
+  const at = load('last', { lat: -33.98, lon: 18.43 });
+  map = new maplibregl.Map({ container: 'map', style: KARTE, center: [at.lon, at.lat], zoom: 10.5, pitch: 42, maxPitch: 60, attributionControl: false, dragRotate: true, fadeDuration: 200 });
+  map.addControl(new maplibregl.AttributionControl({ compact: false }), 'top-right');
+  map.touchZoomRotate.enable(); map.on('error', () => {});
+} catch { map = null; }
 const wide = matchMedia('(min-width:800px)');
+let pinned = [], markers = [], meMark = null;
 function pins(items, fit) {
-  layer.clearLayers(); pinned = items;
+  if (!map) return;
+  pinned = items; markers.forEach(m => m.remove());
   // Orte bekommen ein Symbol, solange Platz ist, sonst einen Punkt. So verdecken sie sich nicht.
-  const taken = pos ? [map.project([pos.lat, pos.lon])] : [];
-  items.slice(0, 150).forEach((p, i) => {
-    const at = map.project([p.lat, p.lon]), big = taken.every(t => t.distanceTo(at) > 36); if (big) taken.push(at); let html = el('i'); if (big) html.append(icon(p.cat));
-    L.marker([p.lat, p.lon], { icon: L.divIcon({ className: big ? 'pin' : 'pin dot', html, iconSize: big ? [36, 36] : [14, 14] }), title: p.name, alt: p.name, zIndexOffset: big ? 500 - i : 0 }).on('click', () => open(p)).addTo(layer);
+  const taken = pos ? [map.project([pos.lon, pos.lat])] : [];
+  markers = items.slice(0, 150).map((p, i) => {
+    const at = map.project([p.lon, p.lat]), big = taken.every(t => Math.hypot(t.x - at.x, t.y - at.y) > 38); if (big) taken.push(at);
+    const b = el('button', big ? 'pin' : 'pin dot'), dot = el('i'); if (big) dot.append(icon(look(p))); b.append(dot); b.setAttribute('aria-label', p.name); b.style.zIndex = big ? 300 - i : 1;
+    b.onclick = e => { e.stopPropagation(); open(p); };
+    return new maplibregl.Marker({ element: b }).setLngLat([p.lon, p.lat]).addTo(map);
   });
-  if (pos) L.marker([pos.lat, pos.lon], { icon: L.divIcon({ className: 'me', html: el('i'), iconSize: [22, 22] }), interactive: false, zIndexOffset: 2000 }).addTo(layer);
+  meMark?.remove(); meMark = null;
+  if (pos) { const m = el('div', 'me'); m.append(el('i')); meMark = new maplibregl.Marker({ element: m }).setLngLat([pos.lon, pos.lat]).addTo(map); }
   if (!fit) return;
-  const o = { animate: !calm.matches, duration: .6, paddingTopLeft: wide.matches ? [440, 30] : [16, 130], paddingBottomRight: [16, wide.matches ? 30 : Math.min(innerHeight * .62, shown() + 20)] };
-  if ((tab === 'near' || tab === 'radar') && center) map.fitBounds(L.latLng(center.lat, center.lon).toBounds(radius * 1.6), o);
-  else if (items.length) map.fitBounds(L.latLngBounds(items.map(p => [p.lat, p.lon])), { ...o, maxZoom: 14 });
+  // Freie Fläche zwischen Kopf und Liste: dort sitzt die Mitte
+  const w = innerWidth, h = innerHeight, free = wide.matches ? { l: 452, r: w, t: 0, b: h } : { l: 0, r: w, t: 150, b: h - Math.min(h * .62, shown()) };
+  const move = { offset: [(free.l + free.r - w) / 2, (free.t + free.b - h) / 2], pitch: 42, bearing: 0, duration: calm.matches ? 0 : 900 };
+  if (tab !== 'saved' && center) {
+    const mpp = radius * .55 / (Math.min(free.r - free.l, 700) / 2);
+    map.easeTo({ ...move, center: [center.lon, center.lat], zoom: Math.log2(78271.5 * Math.cos(center.lat * Math.PI / 180) / mpp) });
+  } else if (items.length) {
+    const box = new maplibregl.LngLatBounds(); items.forEach(p => box.extend([p.lon, p.lat]));
+    map.fitBounds(box, { padding: { left: free.l + 30, right: 30, top: free.t + 20, bottom: h - free.b + 20 }, maxZoom: 15.5, pitch: 42, bearing: 0, duration: move.duration });
+  }
 }
-map.on('zoomend', () => pins(pinned));
-map.on('dragend', () => { $('here').hidden = false; });
+map?.on('zoomend', () => pins(pinned)); map?.on('rotateend', () => pins(pinned));
+map?.on('dragend', () => { $('here').hidden = false; });
 $('here').onclick = () => {
   // Mitte der sichtbaren Karte, nicht der von der Liste verdeckten Fläche
-  const s = map.getSize(), c = map.containerPointToLatLng(wide.matches ? [(s.x + 420) / 2, s.y / 2] : [s.x / 2, (120 + s.y - Math.min(shown(), s.y * .6)) / 2]).wrap();
-  $('here').hidden = true; $('notice').hidden = true; own = false; tabTo('near'); search({ lat: c.lat, lon: c.lng });
+  const w = innerWidth, h = innerHeight, c = map.unproject(wide.matches ? [(w + 452) / 2, h / 2] : [w / 2, (120 + h - Math.min(shown(), h * .62)) / 2]).wrap();
+  $('here').hidden = true; $('notice').hidden = true; own = false; if (tab !== 'night') tabTo('near'); search({ lat: c.lat, lon: c.lng });
 };
 
 // Liste zum Hochziehen: 0 = klein, 1 = halb, 2 = groß
@@ -292,7 +338,7 @@ function snap(i, now) { step = i; if (now) sheet.classList.add('drag'); moveShee
   g.onpointerup = end; g.onpointercancel = end;
   g.onclick = () => { if (!moved) snap(step === 2 ? 1 : step + 1); moved = false; };
 }
-addEventListener('resize', () => snap(step, true));
+addEventListener('resize', () => { snap(step, true); map?.resize(); });
 // Fotos im Detail bleiben beim Scrollen etwas zurück
 $('detail').addEventListener('scroll', () => { $('detail').style.setProperty('--par', Math.min(200, $('detail').scrollTop) * .4 + 'px'); });
 
@@ -376,7 +422,7 @@ async function startCompass() {
 let rolling = false;
 $('dice').onclick = async () => {
   if (rolling) return; barTo(2);
-  let a = visible(); if (!a.length) a = capeTown;
+  let a = visible(); if (!a.length) { barTo(barHome()); return toast(center ? 'Hier ist gerade nichts zum Auslosen' : 'Tippt zuerst auf „Standort“'); }
   const good = a.filter(p => p.top || info.get(p.id)?.thumb); if (good.length > 2) a = good;
   const goal = a[Math.floor(Math.random() * a.length)];
   if (calm.matches || a.length < 3) { barTo(barHome()); return open(goal); }
@@ -429,31 +475,25 @@ function barHop(now) {
 }
 addEventListener('resize', () => { hop = null; lift = 0; dent = 1; bx = goal = mid(barHome()); bv = 0; barDraw(); });
 
-// Stil
-const THEME = { warm: '#0f0a08', blau: '#1f2532' };
-function setStil(s) {
-  document.documentElement.dataset.stil = s; store('stil', s);
-  document.querySelector('meta[name=theme-color]').content = THEME[s];
-  document.querySelectorAll('.stile button').forEach(b => b.setAttribute('aria-pressed', b.dataset.stil === s));
-}
-document.querySelectorAll('.stile button').forEach(b => b.onclick = () => soft(() => setStil(b.dataset.stil)));
 
 function tabTo(t) {
-  const change = t !== tab;
+  const change = t !== tab, back = tab;
   tab = t; cat = change ? 'alle' : cat;
   document.body.dataset.tab = t; barTo(barHome());
   document.querySelectorAll('nav [data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === t));
   $('radar').hidden = t !== 'radar';
   if (change) $('scroll').scrollTop = 0;
-  if (t === 'radar') { $('radar').prepend($('filters')); snap(0); } else { $('scroll').prepend($('filters')); if (step === 0) snap(1); }
-  if (t === 'top' || t === 'saved') details((t === 'top' ? capeTown : saved).map(p => p.id)).catch(() => {});
-  if (t === 'top') status('Ausgewählte Ziele in und um Kapstadt'); else if (t === 'saved') status(saved.length === 1 ? '1 gemerkter Ort' : saved.length + ' gemerkte Orte');
+  if (t === 'radar') { $('radar').prepend($('filters')); snap(0); cat = change && back === 'night' ? 'bars' : cat; } else { $('scroll').prepend($('filters')); if (step === 0) snap(1); }
+  if (t === 'saved') details(saved.map(p => p.id)).catch(() => {});
+  if (t === 'night') moreBars();
+  if (t === 'saved') status(saved.length === 1 ? '1 gemerkter Ort' : saved.length + ' gemerkte Orte');
   else if (state === 'idle') status('Tippt auf „Standort“, dann seht ihr, was es bei euch gibt.'); else summary();
   draw(true);
 }
 document.querySelectorAll('nav [data-tab]').forEach(b => b.onclick = () => {
   const t = b.dataset.tab;
-  if (t === 'radar') { startCompass(); if (!center) locate(); }
+  if (t === 'radar') startCompass();
+  if ((t === 'radar' || t === 'night') && !center) locate();
   if (t === tab && t !== 'radar') return snap(step === 2 ? 1 : 2);
   tabTo(t);
 });
@@ -462,25 +502,27 @@ document.querySelectorAll('nav [data-tab]').forEach(b => b.onclick = () => {
 const wikiUrl = p => { if (p.src) return p.src; if (Logic.isOsm(p.id)) return Logic.osmUrl(p.id); const de = info.get(p.id)?.de; return de ? 'https://de.wikipedia.org/wiki/' + encodeURIComponent(de) : 'https://en.wikipedia.org/?curid=' + p.id; };
 const place = p => p.addr && !Logic.isOsm(p.id) ? encodeURIComponent(`${p.name}, ${p.addr}, ${p.city || 'Cape Town'}`) : `${p.lat},${p.lon}`;
 function facts(p) {
-  const r = ref(), rows = [['Rubrik', catName(p.cat) || 'Gemerkt']];
+  const r = ref(), rows = [['Rubrik', sort(p)]];
   if (r) {
     const m = Logic.dist(r, p); rows.push([own || pos ? 'Entfernung' : 'Vom Kartenpunkt', Logic.fmt(m)], ['Richtung', Extra.wind(Extra.bearing(r, p))]);
     if (pos && m < 5000) rows.push(['Zu Fuß', 'ca. ' + Math.max(1, Math.round(m * 1.3 / 80)) + ' Min']);
   }
+  const h = p.plan && Nacht.status(p, new Date()); if (h) rows.push([h.open ? 'Jetzt offen' : 'Gerade zu', h.text.replace('Offen bis', 'Bis')]);
   $('d-meta').replaceChildren(...rows.map(([k, v]) => { const d = el('div'); d.append(el('dt', '', k), el('dd', '', v)); return d; }));
 }
 async function open(p, pic) {
   current = p;
   const paint = () => {
     const d = info.get(p.id), src = safeImg(d?.thumb);
-    $('d-photo').hidden = !src; $('d-ph').hidden = !!src; $('d-ph').replaceChildren(icon(p.cat));
+    $('d-photo').hidden = !src; $('d-ph').hidden = !!src; $('d-ph').replaceChildren(icon(look(p)));
     if (src) { if ($('d-img').src !== src) $('d-img').src = src; $('d-photo').href = 'https://en.wikipedia.org/wiki/File:' + encodeURIComponent(d.file); }
     $('d-credit').textContent = src ? ' · Foto antippen für Urheber und Lizenz' : '';
     $('d-wiki').href = wikiUrl(p); $('d-wiki').textContent = p.src ? 'Empfohlen von ' + new URL(p.src).hostname.replace('www.', '') : Logic.isOsm(p.id) ? 'Eintrag bei OpenStreetMap' : 'Bei Wikipedia weiterlesen';
   };
   $('d-title').textContent = p.name; facts(p);
-  $('d-text').textContent = p.text ? p.text + (Logic.isOsm(p.id) ? '\n\nAus OpenStreetMap, nicht von uns ausgewählt. Schaut vorher nach, was dort läuft und ob offen ist.' : '') + (p.addr ? '\n\n' + p.addr + (p.ca ? ' (Punkt auf der Karte ungefähr)' : '') : '') : 'Beschreibung wird geladen …';
+  $('d-text').textContent = p.text || p.kind ? (Logic.isOsm(p.id) ? 'Aus OpenStreetMap, nicht von uns ausgewählt. Schaut vorher nach, was dort läuft und ob offen ist.' : p.text) + (p.addr ? '\n\n' + p.addr + (p.ca ? ' (Punkt auf der Karte ungefähr)' : '') : '') : 'Beschreibung wird geladen …';
   $('d-route').href = `https://www.google.com/maps/dir/?api=1&destination=${place(p)}`;
+  $('d-web').hidden = !/^https?:/.test(p.web || ''); if (p.web) $('d-web').href = p.web;
   mark(); paint();
   // Das Bild wächst aus der Liste in die Detailansicht
   const big = () => $('d-photo').hidden ? $('d-ph') : $('d-photo'), show = () => { if (!$('detail').open) $('detail').showModal(); $('detail').scrollTop = 0; };
@@ -491,13 +533,13 @@ async function open(p, pic) {
   } else show();
   try {
     await details([p.id]); if (current !== p) return; paint();
-    if (p.text) return;
+    if (p.text || p.kind) return;
     const de = info.get(p.id)?.de;
     const j = await api(de ? API_DE : API, { ...(de ? { titles: de } : { pageids: String(p.id) }), prop: 'extracts', exintro: '1', explaintext: '1', exsentences: '4', redirects: '1' });
     if (current !== p) return;
     const t = j.query?.pages?.[0]?.extract?.trim();
     $('d-text').textContent = t ? (de ? t : t + '\n(Nur auf Englisch vorhanden)') : 'Zu diesem Ort gibt es keine Kurzbeschreibung.';
-  } catch { if (current === p && !p.text) $('d-text').textContent = 'Die Beschreibung lässt sich gerade nicht laden.'; }
+  } catch { if (current === p && !p.text && !p.kind) $('d-text').textContent = 'Die Beschreibung lässt sich gerade nicht laden.'; }
 }
 
 const isSaved = p => saved.some(s => s.id === p.id);
@@ -515,7 +557,7 @@ $('d-share').onclick = () => share(current.name, `${current.name}\nhttps://www.g
 $('sharelist').onclick = () => share('Unsere Merkliste', `Unsere Merkliste: ${saved.map(s => s.name).join(', ')}\n${location.href.split('#')[0]}#liste-${Logic.encode(saved)}`);
 $('importlist').onclick = () => { $('p-text').value = ''; $('paste').showModal(); };
 function merge(rows) {
-  const add = rows.filter((r, i) => (r.id > 0 || pickById.has(r.id) || Logic.isOsm(r.id)) && !isSaved(r) && rows.findIndex(x => x.id === r.id) === i).map(r => ({ ...r, ...(Logic.isOsm(r.id) ? { cat: 'bars', text: Logic.CLUB } : {}), ...(pickById.get(r.id) || {}) }));
+  const add = rows.filter((r, i) => (r.id > 0 || pickById.has(r.id) || Logic.isOsm(r.id)) && !isSaved(r) && rows.findIndex(x => x.id === r.id) === i).map(r => ({ ...r, ...(Logic.isOsm(r.id) ? { cat: 'bars', kind: 'b', flags: '', ...[...cities.values()].flat().find(q => q.id === r.id) } : {}), ...(pickById.get(r.id) || {}) }));
   saved = [...saved, ...add]; store('saved', saved); tabTo('saved');
   toast(add.length === 1 ? '1 Ort übernommen' : add.length ? add.length + ' Orte übernommen' : 'Alles schon auf der Liste');
 }
@@ -529,7 +571,7 @@ $('detail').addEventListener('close', () => { current = null; });
 let tt; function toast(t) { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(tt); tt = setTimeout(() => $('toast').classList.remove('on'), 2600); }
 
 $('locate').onclick = locate;
-setStil(document.documentElement.dataset.stil); snap(1, true); bx = goal = mid(0); barDraw();
+snap(1, true); bx = goal = mid(0); barDraw();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 const shared = Logic.decode(location.hash);
 if (shared) { history.replaceState(null, '', location.pathname); merge(shared); }
