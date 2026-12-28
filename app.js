@@ -10,7 +10,10 @@ let tab = 'near', radius = load('radius', 10000), cat = 'alle';
 let near = [], state = 'idle', run = 0, current = null, mapMoved = false;
 let saved = load('saved', []);
 const info = new Map();    // pageid -> {thumb, file, de, desc}
-const top30 = HIGHLIGHTS.map(h => ({ ...h, top: true }));
+const picks = [...HIGHLIGHTS, ...BARS].map(h => ({ ...h, top: true }));
+const pickById = new Map(picks.map(t => [t.id, t]));
+let own = false;           // wird um den eigenen Standort gesucht?
+let live = null;           // { watch, cats, range, seen } solange der Live-Modus läuft
 
 async function api(base, params) {
   const url = base + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', ...params });
@@ -30,7 +33,7 @@ async function api(base, params) {
 }
 
 async function details(ids) {
-  const need = ids.filter(i => !info.has(i));
+  const need = ids.filter(i => i > 0 && !info.has(i));
   for (let i = 0; i < need.length; i += 50) {
     const j = await api(API, { pageids: need.slice(i, i + 50).join('|'), prop: 'description|pageimages|langlinks', piprop: 'thumbnail|name', pithumbsize: '480', pilimit: '50', lllang: 'de', lllimit: '500' });
     for (const p of j.query?.pages || []) info.set(p.pageid, { thumb: p.thumbnail?.source || '', file: p.pageimage || '', de: p.langlinks?.[0]?.title || '', desc: p.description || '' });
@@ -38,50 +41,55 @@ async function details(ids) {
   }
 }
 
-async function search(c) {
-  const my = ++run;
-  center = c; near = []; state = 'loading'; draw();
-  status('Suche Sehenswertes …');
+async function search(c, quiet) {
+  const my = ++run, prev = center;
+  center = c;
+  // Handverlesene Ziele stehen sofort da, auch ohne Netz. Im Live-Modus bleibt die alte Liste, bis die neue fertig ist.
+  const found = picks.filter(p => Logic.dist(c, p) <= 10000);
+  if (!quiet) { near = found; state = 'loading'; draw(); status('Suche Sehenswertes …'); }
   try {
     const j = await api(API, { list: 'geosearch', gscoord: c.lat.toFixed(4) + '|' + c.lon.toFixed(4), gsradius: '10000', gslimit: '500' });
     if (my !== run) return;
     const raw = (j.query?.geosearch || []).map(g => ({ id: g.pageid, en: g.title, name: g.title, lat: g.lat, lon: g.lon }));
-    const picks = new Map(top30.map(t => [t.id, t]));
     for (let i = 0; i < raw.length; i += 50) {
       const part = raw.slice(i, i + 50);
       await details(part.map(p => p.id));
       if (my !== run) return;
       for (const p of part) {
-        if (picks.has(p.id)) { near.push(picks.get(p.id)); continue; }
+        if (pickById.has(p.id)) continue;
         const d = info.get(p.id), k = Logic.category(p.en, d?.desc);
-        if (k) near.push({ ...p, name: d.de || p.en, cat: k });
+        if (k) found.push({ ...p, name: d.de || p.en, cat: k });
       }
       draw();
     }
-    state = 'done';
+    near = found; state = 'done';
   } catch (e) {
     if (my !== run) return;
-    state = 'error';
+    if (quiet) { near = [...new Map([...near, ...found].map(p => [p.id, p])).values()]; center = prev; }
+    else state = 'error';
+    lastFail = Date.now();
   }
+  if (live) check();
   draw(); summary();
 }
 
 function status(t) { $('status').textContent = t; }
 function summary() {
-  if (state === 'error') return status('Wikipedia ist gerade nicht erreichbar. Die Kapstadt-Liste geht trotzdem.');
+  if (state === 'error') return status('Wikipedia ist gerade nicht erreichbar. Ihr seht nur die ausgewählten Ziele.');
   if (state !== 'done') return;
-  const n = visible().length, where = center === pos ? 'um euch' : 'um diesen Punkt';
+  const n = visible().length, where = own ? 'um euch' : 'um diesen Punkt';
   if (tab === 'near') status(n === 1 ? `1 Ort im Umkreis von ${radius / 1000} km ${where}` : `${n} Orte im Umkreis von ${radius / 1000} km ${where}`);
 }
 
 function locate() {
+  if (live) { follow = true; $('here').hidden = true; if (pos) map.setView([pos.lat, pos.lon], Math.max(map.getZoom(), 15)); return; }
   if (!navigator.geolocation) return denied('Dieser Browser kann den Standort nicht auslesen.');
   $('locate').disabled = true; status('Standort wird bestimmt …');
   navigator.geolocation.getCurrentPosition(g => {
     $('locate').disabled = false; $('notice').hidden = true;
     pos = { lat: g.coords.latitude, lon: g.coords.longitude };
     store('ok', true); mapMoved = false; $('here').hidden = true;
-    tabTo('near'); search(pos);
+    own = true; tabTo('near'); search(pos);
   }, e => {
     $('locate').disabled = false;
     if (e.code === 1) { store('ok', false); denied('Der Standort ist für diese App nicht freigegeben.\n\niPhone: Einstellungen, Datenschutz & Sicherheit, Ortungsdienste, „Safari-Websites“ auf „Beim Verwenden“ stellen. Danach die App neu öffnen.\n\nAndroid: In Chrome auf das Symbol links neben der Adresse tippen und den Standort erlauben.\n\nOhne Freigabe könnt ihr die Karte verschieben und „Hier suchen“ tippen.'); }
@@ -91,10 +99,11 @@ function locate() {
 function denied(t) { status('Kein Standort'); $('notice').textContent = t; $('notice').hidden = false; }
 
 const ref = () => pos || center;
+const base = () => live && pos ? pos : center;
 function visible() {
-  let a = tab === 'near' ? near.filter(p => Logic.dist(center, p) <= radius) : tab === 'top' ? top30 : saved;
+  let a = tab === 'near' ? near.filter(p => Logic.dist(base(), p) <= radius) : tab === 'top' ? picks : saved;
   if (tab !== 'saved' && cat !== 'alle') a = a.filter(p => p.cat === cat);
-  const r = tab === 'near' ? center : ref();
+  const r = tab === 'near' ? base() : ref();
   if (r) a = a.map(p => [Logic.dist(r, p), p]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
   return a;
 }
@@ -117,7 +126,7 @@ function draw(fit) { refit = refit || !!fit; if (queued) return; queued = true; 
 function render(fit) {
   drawFilters();
   $('savedbar').hidden = tab !== 'saved'; $('sharelist').disabled = !saved.length;
-  const items = visible(), r = tab === 'near' ? center : ref(), ul = $('list');
+  const items = visible(), r = tab === 'near' ? base() : ref(), ul = $('list');
   ul.replaceChildren(...items.slice(0, 150).map(p => {
     const li = el('li'), b = el('button'), d = info.get(p.id), src = safeImg(d?.thumb);
     let pic;
@@ -128,7 +137,7 @@ function render(fit) {
     b.onclick = () => open(p); li.append(b); return li;
   }));
   if (!items.length) {
-    const t = tab === 'saved' ? 'Noch nichts gemerkt. Öffnet einen Ort und tippt auf „Merken“.' : tab === 'near' && state === 'loading' ? 'Orte werden geladen …' : tab === 'near' && state === 'done' ? 'Hier ist nichts dabei. Wählt einen größeren Umkreis oder „Alles“.' : tab === 'near' && state === 'error' ? 'Keine Verbindung zu Wikipedia. Tippt noch einmal auf „Standort“, sobald ihr Netz habt.' : '';
+    const t = tab === 'saved' ? 'Noch nichts gemerkt. Öffnet einen Ort und tippt auf „Merken“.' : tab === 'near' && state === 'loading' ? 'Orte werden geladen …' : tab === 'near' && state === 'done' ? 'Hier ist nichts dabei. Wählt einen größeren Umkreis oder „Alles“.' : tab === 'near' && state === 'error' ? 'Hier steht gerade nichts bereit. Tippt noch einmal auf „Standort“, sobald ihr Netz habt.' : '';
     if (t) { const li = el('li'); li.append(el('p', 'notice', t)); ul.append(li); }
   }
   pins(items, fit);
@@ -147,13 +156,13 @@ function pins(items, fit) {
   if (tab === 'near' && center) map.fitBounds(L.latLng(center.lat, center.lon).toBounds(radius * 1.6), { animate: false });
   else if (items.length) map.fitBounds(L.latLngBounds(items.map(p => [p.lat, p.lon])).pad(.1), { animate: false, maxZoom: 14 });
 }
-map.on('dragend', () => { $('here').hidden = false; });
-$('here').onclick = () => { const c = map.getCenter().wrap(); $('here').hidden = true; $('notice').hidden = true; tabTo('near'); search({ lat: c.lat, lon: c.lng }); };
+map.on('dragend', () => { follow = false; $('here').hidden = !!live; });
+$('here').onclick = () => { const c = map.getCenter().wrap(); $('here').hidden = true; $('notice').hidden = true; own = false; tabTo('near'); search({ lat: c.lat, lon: c.lng }); };
 
 function tabTo(t) {
   tab = t; cat = 'alle';
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === t));
-  if (t !== 'near') details((t === 'top' ? top30 : saved).map(p => p.id)).catch(() => {});
+  if (t !== 'near') details((t === 'top' ? picks : saved).map(p => p.id)).catch(() => {});
   if (t === 'top') status('Ausgewählte Ziele in und um Kapstadt'); else if (t === 'saved') status(saved.length === 1 ? '1 gemerkter Ort' : saved.length + ' gemerkte Orte');
   else if (state === 'idle') status('Tippt auf „Standort“, dann seht ihr, was es bei euch gibt.'); else summary();
   draw(true);
@@ -161,19 +170,20 @@ function tabTo(t) {
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => tabTo(b.dataset.tab));
 
 // Einzelner Ort
-const wikiUrl = p => { const de = info.get(p.id)?.de; return de ? 'https://de.wikipedia.org/wiki/' + encodeURIComponent(de) : 'https://en.wikipedia.org/?curid=' + p.id; };
+const wikiUrl = p => { if (p.src) return p.src; const de = info.get(p.id)?.de; return de ? 'https://de.wikipedia.org/wiki/' + encodeURIComponent(de) : 'https://en.wikipedia.org/?curid=' + p.id; };
+const place = p => p.addr ? encodeURIComponent(`${p.name}, ${p.addr}, Cape Town`) : `${p.lat},${p.lon}`;
 async function open(p) {
   current = p;
   const paint = () => {
     const d = info.get(p.id), src = safeImg(d?.thumb);
     $('d-photo').hidden = !src; if (src) { $('d-img').src = src; $('d-photo').href = 'https://en.wikipedia.org/wiki/File:' + encodeURIComponent(d.file); }
     $('d-credit').textContent = src ? ' · Foto antippen für Urheber und Lizenz' : '';
-    $('d-wiki').href = wikiUrl(p);
+    $('d-wiki').href = wikiUrl(p); $('d-wiki').textContent = p.src ? 'Empfohlen von ' + new URL(p.src).hostname.replace('www.', '') : 'Bei Wikipedia weiterlesen';
   };
   $('d-title').textContent = p.name;
   $('d-meta').textContent = [catName(p.cat), ref() ? Logic.fmt(Logic.dist(ref(), p)) + ' Luftlinie' : ''].filter(Boolean).join(' · ');
-  $('d-text').textContent = p.text || 'Beschreibung wird geladen …';
-  $('d-route').href = `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`;
+  $('d-text').textContent = p.text ? p.text + (p.addr ? '\n\n' + p.addr + (p.ca ? ' (Punkt auf der Karte ungefähr)' : '') : '') : 'Beschreibung wird geladen …';
+  $('d-route').href = `https://www.google.com/maps/dir/?api=1&destination=${place(p)}`;
   mark(); paint(); $('detail').showModal(); $('detail').scrollTop = 0;
   try {
     await details([p.id]); if (current !== p) return; paint();
@@ -189,18 +199,18 @@ const isSaved = p => saved.some(s => s.id === p.id);
 function mark() { $('d-save').textContent = isSaved(current) ? 'Gemerkt ✓' : 'Merken'; }
 $('d-save').onclick = () => {
   const p = current;
-  saved = isSaved(p) ? saved.filter(s => s.id !== p.id) : [...saved, { id: p.id, name: p.name, lat: p.lat, lon: p.lon, en: p.en || '', cat: p.cat, text: p.text }];
+  saved = isSaved(p) ? saved.filter(s => s.id !== p.id) : [...saved, p.id < 0 ? { ...p } : { id: p.id, name: p.name, lat: p.lat, lon: p.lon, en: p.en || '', cat: p.cat, text: p.text }];
   store('saved', saved); mark(); if (tab === 'saved') tabTo('saved');
 };
 async function share(title, text) {
   if (navigator.share) { try { await navigator.share({ title, text }); } catch (e) { if (e.name !== 'AbortError') toast('Teilen hat nicht geklappt'); } return; }
   try { await navigator.clipboard.writeText(text); toast('Kopiert'); } catch { toast('Teilen geht in diesem Browser nicht'); }
 }
-$('d-share').onclick = () => share(current.name, `${current.name}\nhttps://www.google.com/maps/search/?api=1&query=${current.lat},${current.lon}`);
+$('d-share').onclick = () => share(current.name, `${current.name}\nhttps://www.google.com/maps/search/?api=1&query=${place(current)}`);
 $('sharelist').onclick = () => share('Unsere Merkliste', `Unsere Merkliste: ${saved.map(s => s.name).join(', ')}\n${location.href.split('#')[0]}#liste-${Logic.encode(saved)}`);
 $('importlist').onclick = () => { $('p-text').value = ''; $('paste').showModal(); };
 function merge(rows) {
-  const add = rows.filter((r, i) => !isSaved(r) && rows.findIndex(x => x.id === r.id) === i).map(r => ({ ...r, ...(top30.find(t => t.id === r.id) || {}) }));
+  const add = rows.filter((r, i) => (r.id > 0 || pickById.has(r.id)) && !isSaved(r) && rows.findIndex(x => x.id === r.id) === i).map(r => ({ ...r, ...(pickById.get(r.id) || {}) }));
   saved = [...saved, ...add]; store('saved', saved); tabTo('saved');
   toast(add.length === 1 ? '1 Ort übernommen' : add.length ? add.length + ' Orte übernommen' : 'Alles schon auf der Liste');
 }
@@ -211,6 +221,77 @@ document.querySelectorAll('dialog').forEach(d => {
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
 });
 $('detail').addEventListener('close', () => { current = null; });
+// Live-Modus: läuft nur, solange die App sichtbar ist. Browser halten Web-Apps im Hintergrund an.
+let follow = true, lastFail = 0, lastDraw = null, lock = null, audio = null, alertPlace = null, accuracy = 0;
+let wCats = load('liveCats', ['bars']), wRange = load('liveRange', 300);
+function drawLiveSet() {
+  $('l-cats').replaceChildren(...Logic.CATS.map(([id, name]) => chip(name, wCats.includes(id), () => { wCats = wCats.includes(id) ? wCats.filter(c => c !== id) : [...wCats, id]; store('liveCats', wCats); drawLiveSet(); })));
+  $('l-range').replaceChildren(...[100, 300, 1000].map(r => chip(Logic.fmt(r), r === wRange, () => { wRange = r; store('liveRange', r); drawLiveSet(); })));
+  $('l-start').disabled = !wCats.length;
+}
+function liveText(t) { $('livetext').textContent = t; }
+function watch() {
+  if (live.watch != null) navigator.geolocation.clearWatch(live.watch);
+  live.watch = navigator.geolocation.watchPosition(onMove, e => {
+    if (e.code === 1) { stopLive(); denied('Der Standort ist für diese App nicht freigegeben. Tippt auf „Standort“, dann seht ihr, wie ihr ihn erlaubt.'); }
+    else if (live) liveText('Gerade kein Standort. Ich versuche es weiter.');
+  }, { enableHighAccuracy: true, timeout: 30000, maximumAge: 5000 });
+}
+async function awake() { try { lock = await navigator.wakeLock?.request('screen'); if (!live) { lock?.release(); lock = null; } } catch { lock = null; } }
+function startLive() {
+  $('liveset').close();
+  if (!navigator.geolocation) return denied('Dieser Browser kann den Standort nicht auslesen.');
+  try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch {}
+  live = { watch: null, cats: [...wCats], range: wRange, seen: new Set() };
+  follow = true; own = true; lastDraw = null; $('notice').hidden = true; $('here').hidden = true;
+  $('live').textContent = 'Live-Modus beenden'; $('live').setAttribute('aria-pressed', 'true');
+  liveText('Standort wird bestimmt …'); tabTo('near'); watch(); awake();
+}
+function stopLive() {
+  if (!live) return;
+  navigator.geolocation.clearWatch(live.watch); live = null; lock?.release?.(); lock = null; $('alert').hidden = true;
+  $('live').textContent = 'Live-Modus starten'; $('live').setAttribute('aria-pressed', 'false');
+  liveText('Meldet sich, wenn ihr in die Nähe von etwas Besonderem kommt.');
+  if (pos && (!center || Logic.dist(pos, center) > 50)) search(pos); else draw();
+}
+function onMove(g) {
+  if (!live) return;
+  const first = !lastDraw;
+  pos = { lat: g.coords.latitude, lon: g.coords.longitude }; accuracy = g.coords.accuracy || 0; store('ok', true);
+  liveText(`Beobachtet: ${live.cats.map(catName).join(', ')} im Umkreis von ${Logic.fmt(live.range)}`);
+  if (first || !center || ((Logic.dist(pos, center) > 1500 || state === 'error') && state !== 'loading' && Date.now() - lastFail > 60000)) search(pos, !first);
+  if (first || Logic.dist(pos, lastDraw) > 20) { lastDraw = pos; draw(); summary(); if (follow && tab === 'near') map.setView([pos.lat, pos.lon], first ? 15 : map.getZoom(), { animate: false }); }
+  check();
+}
+function check() {
+  if (!live || !pos) return;
+  // Bei Wikipedia-Orten nur melden, was ein Foto hat, sonst klingelt es bei jeder Gedenktafel.
+  const good = near.filter(p => p.top || info.get(p.id)?.thumb);
+  const h = Logic.hits(pos, good, live.cats, live.range, live.seen, accuracy);
+  if (!h.length) return;
+  h.forEach(p => live.seen.add(p.id));
+  alertPlace = h[0];
+  $('a-title').textContent = h[0].name;
+  $('a-text').textContent = `${catName(h[0].cat)}, noch ${Logic.fmt(Logic.dist(pos, h[0]))}` + (h.length > 1 ? ` · ${h.length - 1} ${h.length === 2 ? 'weiterer Ort' : 'weitere Orte'} in der Nähe` : '');
+  $('alert').hidden = false; ping();
+}
+function ping() {
+  navigator.vibrate?.([200, 100, 200]);
+  if (!audio) return;
+  try {
+    for (const [f, t] of [[660, 0], [880, .18]]) {
+      const o = audio.createOscillator(), g = audio.createGain(), s = audio.currentTime + t;
+      o.frequency.value = f; g.gain.setValueAtTime(.0001, s); g.gain.exponentialRampToValueAtTime(.35, s + .02); g.gain.exponentialRampToValueAtTime(.0001, s + .35);
+      o.connect(g).connect(audio.destination); o.start(s); o.stop(s + .4);
+    }
+  } catch {}
+}
+$('live').onclick = () => { if (live) stopLive(); else { drawLiveSet(); $('liveset').showModal(); } };
+$('l-start').onclick = startLive;
+$('a-open').onclick = () => { $('alert').hidden = true; if ($('detail').open) $('detail').close(); open(alertPlace); };
+$('a-close').onclick = () => { $('alert').hidden = true; };
+document.addEventListener('visibilitychange', () => { if (live && document.visibilityState === 'visible') { watch(); awake(); audio?.resume?.(); } });
+
 let tt; function toast(t) { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(tt); tt = setTimeout(() => $('toast').classList.remove('on'), 2600); }
 
 $('locate').onclick = locate;

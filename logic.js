@@ -1,6 +1,7 @@
 // Reine Funktionen ohne Oberfläche, damit sie sich testen lassen.
 const Logic = (() => {
   const CATS = [
+    ['bars', 'Nightlife & Bars', /(?!)/],
     ['natur', 'Natur', /\b(nature|natural|reserve|park|garden|gardens|botanical|forest|mountain|hill|peak|lake|river|waterfall|cave|island|wetlands?|valley|canyon|gorge|cape|headland|promontory|conservation|vlei|zoo|sanctuary|volcano|glacier|geological)\b/i],
     ['strand', 'Strand', /\b(beach|beaches|bay|coast|surf|lagoon|tidal pool)\b/i],
     ['kultur', 'Kultur', /\b(museum|gallery|theatre|theater|opera|concert hall|aquarium|art|arts|planetarium|sculpture|observatory)\b/i],
@@ -29,6 +30,11 @@ const Logic = (() => {
     const km = m / 1000;
     return km.toLocaleString('de-DE', { maximumFractionDigits: km < 10 ? 1 : 0 }) + ' km';
   }
+  // Welche beobachteten Orte sind jetzt neu in Reichweite? Ungenaue Messungen lösen nichts aus.
+  function hits(here, places, cats, range, seen, accuracy) {
+    if (accuracy > Math.max(150, range)) return [];
+    return places.filter(p => cats.includes(p.cat) && !seen.has(p.id)).map(p => [dist(here, p), p]).filter(x => x[0] <= range).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+  }
   const okNum = (n, max) => typeof n === 'number' && isFinite(n) && Math.abs(n) <= max;
   function encode(places) {
     const bytes = new TextEncoder().encode(JSON.stringify(places.map(p => [p.id, p.name, +p.lat.toFixed(5), +p.lon.toFixed(5), p.en || ''])));
@@ -40,10 +46,10 @@ const Logic = (() => {
     try {
       const raw = atob(m[1].replace(/-/g, '+').replace(/_/g, '/'));
       const rows = JSON.parse(new TextDecoder().decode(Uint8Array.from(raw, c => c.charCodeAt(0))));
-      return rows.filter(r => Array.isArray(r) && Number.isInteger(r[0]) && r[0] > 0 && typeof r[1] === 'string' && okNum(r[2], 90) && okNum(r[3], 180))
+      return rows.filter(r => Array.isArray(r) && Number.isInteger(r[0]) && r[0] !== 0 && typeof r[1] === 'string' && okNum(r[2], 90) && okNum(r[3], 180))
         .slice(0, 300).map(r => ({ id: r[0], name: r[1].slice(0, 120), lat: r[2], lon: r[3], en: typeof r[4] === 'string' ? r[4].slice(0, 200) : '' }));
     } catch { return null; }
   }
-  return { CATS, category, dist, fmt, encode, decode };
+  return { CATS, category, dist, fmt, hits, encode, decode };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;

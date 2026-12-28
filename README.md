@@ -4,7 +4,7 @@ Web-App, die Sehenswertes rund um den eigenen Standort zeigt. Statische Dateien,
 
 - `index.html`, `style.css`, `app.js`: Oberfläche
 - `logic.js`: Auswahl der Orte, Entfernungen, Merkliste als Link
-- `highlights.js`: handverlesene Ziele in und um Kapstadt
+- `highlights.js`, `bars.js`: ausgewählte Ziele, Bars und Clubs in und um Kapstadt
 - `sw.js`: hält die App und zuletzt geladene Orte ohne Netz bereit
 
 Daten: Wikipedia (CC BY-SA), Karte: OpenStreetMap-Mitwirkende, Kartenbibliothek: Leaflet (BSD-2, siehe `vendor/LICENSE`).
