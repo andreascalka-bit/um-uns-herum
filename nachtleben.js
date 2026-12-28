@@ -41,20 +41,22 @@ const Nacht = (() => {
     return list.filter(p => (!w.length || w.some(x => x[2](p))) && h.every(x => x[2](p, now)));
   }
   const label = p => [KIND[p.kind] || 'Nightlife', dance(p) && p.kind === 'b' && 'Tanzen', has(p, 'l') && p.kind !== 'm' && 'Livemusik', has(p, 'r') ? 'Dachterrasse' : has(p, 'o') && p.kind !== 'g' && 'draußen'].filter(Boolean).join(' · ');
+  const MORE = { r: 'Rauchen erlaubt', n: 'Drinnen rauchfrei', k: 'Karte möglich', b: 'Nur Barzahlung', e: 'Auch Essen', w: 'Eigenes Bier', 1: 'Ab 18', 2: 'Ab 21' };
+  const extras = p => [...(p.more || '')].map(k => MORE[k]).concat(has(p, 'l') && 'Livemusik', has(p, 'o') && 'Draußen sitzen', has(p, 'r') && 'Dachterrasse', has(p, 'q') && 'Queer').filter(Boolean);
   function own(b) { const o = OWN[b.id] || 'b'; return { ...b, kind: o[0], flags: o.slice(1) }; }
   // Datei einer Stadt entpacken und die ausgewählten Bars um Zeiten und Webseite ergänzen
   function unpack(j, picks) {
     for (const p of picks) {
       const t = j.top[p.id]; if (!t) continue;
-      p.flags = [...new Set(p.flags + t[1].replace('x', ''))].join(''); if (t[2] >= 0) p.plan = j.plans[t[2]]; if (t[3]) p.web = t[3];
+      p.flags = [...new Set(p.flags + t[1].replace('x', ''))].join(''); if (t[2] >= 0) p.plan = j.plans[t[2]]; if (t[3]) p.web = t[3]; if (t[4]) p.more = t[4];
     }
-    return j.rows.map(r => { const p = { id: r[0], name: r[1], lat: r[2], lon: r[3], cat: 'bars', kind: r[4], flags: r[5] }; if (r[6]) p.addr = r[6]; if (r[7] >= 0) p.plan = j.plans[r[7]]; if (r[8]) p.web = r[8]; return p; });
+    return j.rows.map(r => { const p = { id: r[0], name: r[1], lat: r[2], lon: r[3], cat: 'bars', kind: r[4], flags: r[5] }; if (r[6]) p.addr = r[6]; if (r[7] >= 0) p.plan = j.plans[r[7]]; if (r[8]) p.web = r[8]; if (r[9]) p.more = r[9]; return p; });
   }
   const CITY = [
     { file: 'data/berlin.json', box: [52.36, 13.10, 52.66, 13.75], events: 'https://de.ra.co/events/de/berlin', name: 'Berlin' },
     { file: 'data/kapstadt.json', box: [-34.40, 18.28, -33.70, 19.00], events: 'https://de.ra.co/events/za/capetown', name: 'Kapstadt' }
   ];
   const city = c => CITY.find(x => c.lat > x.box[0] && c.lat < x.box[2] && c.lon > x.box[1] && c.lon < x.box[3]);
-  return { WHAT, HOW, status, filter, label, own, unpack, city };
+  return { WHAT, HOW, status, filter, label, extras, own, unpack, city };
 })();
 if (typeof module !== 'undefined') module.exports = Nacht;

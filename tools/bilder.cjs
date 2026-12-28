@@ -1,0 +1,2 @@
+const {chromium}=require('playwright'),fs=require('fs');(async()=>{const b=await chromium.launch(),p=await b.newPage();p.on('pageerror',e=>console.log(e.message));await p.goto('file://'+__dirname+'/bilder.html');let n=0;
+for(const k of await p.evaluate(()=>keys))for(let v=0;v<(['natur','strand','kultur','geschichte','mehr'].includes(k)?2:3);v++){const d=Buffer.from((await p.evaluate(([k,v])=>go(k,v),[k,v])).split(',')[1],'base64');n+=d.length;fs.writeFileSync(`${__dirname}/../bilder/${k}-${v+1}.webp`,d)}console.log(n);await b.close()})()

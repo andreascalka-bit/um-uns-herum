@@ -22,6 +22,11 @@ function plan(text) {
   } catch { bad++; return -1; }
 }
 const yes = v => v && v !== 'no', web = u => { try { const x = new URL(/^https?:/.test(u) ? u : 'https://' + u); return /^https?:$/.test(x.protocol) ? x.href.slice(0, 160) : ''; } catch { return ''; } };
+// Zusätze: r Raucher, n Nichtraucher, k Karte, b nur bar, e Essen, w eigenes Bier, 1 ab 18, 2 ab 21
+const extra = t => {
+  const card = ['cards', 'credit_cards', 'debit_cards', 'girocard'].map(k => t['payment:' + k]);
+  return [/^(yes|dedicated)$/.test(t.smoking || '') ? 'r' : /^(no|outside)$/.test(t.smoking || '') ? 'n' : '', card.some(yes) ? 'k' : card.includes('no') ? 'b' : '', yes(t.food) || t.cuisine ? 'e' : '', yes(t.microbrewery) ? 'w' : '', t.min_age === '18' ? '1' : t.min_age === '21' ? '2' : ''].join('');
+};
 const rows = [], top = {}, seen = [];
 for (const e of JSON.parse(fs.readFileSync(src)).elements) {
   const t = e.tags, c = e.center || e, name = t.name.trim().slice(0, 80);
@@ -31,7 +36,7 @@ for (const e of JSON.parse(fs.readFileSync(src)).elements) {
     yes(t.live_music) || kind === 'm' ? 'l' : '', yes(t.cocktails) || t.bar === 'cocktail' || yes(t['drink:cocktail']) || /cocktail/i.test(name) ? 'a' : '', yes(t.fee) ? 'f' : '',
     ['primary', 'only', 'yes'].includes(t.lgbtq) || yes(t.gay) ? 'q' : '', yes(t.rooftop) || /rooftop|dachterrasse|sky ?bar/i.test(name) ? 'r' : ''].join('');
   const addr = [[t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' '), [t['addr:postcode'], t['addr:city']].filter(Boolean).join(' ')];
-  const row = [Logic.osmId({ node: 'N', way: 'W', relation: 'R' }[e.type], e.id), name, +c.lat.toFixed(5), +c.lon.toFixed(5), kind, flags, addr[0] ? addr.filter(Boolean).join(', ') : '', plan(t.opening_hours), web(t.website || t['contact:website'] || t.url || '')];
+  const row = [Logic.osmId({ node: 'N', way: 'W', relation: 'R' }[e.type], e.id), name, +c.lat.toFixed(5), +c.lon.toFixed(5), kind, flags, addr[0] ? addr.filter(Boolean).join(', ') : '', plan(t.opening_hours), web(t.website || t['contact:website'] || t.url || ''), extra(t)];
   const p = { name, lat: c.lat, lon: c.lon }, hit = ALL_BARS.find(b => Logic.same(b, p));
   if (hit) { top[hit.id] = top[hit.id] || row.slice(4, 6).concat(row.slice(7)); continue; }
   if (seen.some(s => Math.abs(s.lat - p.lat) < .003 && Logic.same(s, p))) continue;

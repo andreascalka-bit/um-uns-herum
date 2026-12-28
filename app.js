@@ -181,11 +181,21 @@ function drawFilters() {
   }
   f.scrollLeft = x; h.scrollLeft = y;
 }
+// Bild zu einem Ort: echtes Foto von Wikipedia oder Wikimedia, sonst ein Stimmungsfoto passend zur Art
+function photo(p) {
+  const d = info.get(p.id), own = safeImg(d?.thumb); if (own) return { src: own, file: d.file, page: 'https://en.wikipedia.org/wiki/File:' };
+  const w = Bilder.ORT[p.id]; if (w) return { src: Bilder.url(p.id), file: w.replace(/^!/, ''), page: 'https://commons.wikimedia.org/wiki/File:' };
+  return mood(p);
+}
+function mood(p) {
+  const has = f => (p.flags || '').includes(f), k = has('r') ? 'dach' : p.kind === 'b' && has('a') ? 'cocktail' : ({ c: 'club', d: 'club', m: 'live', b: 'bar', k: 'kneipe', g: 'garten' })[p.kind] || (p.cat === 'bars' ? 'bar' : p.cat);
+  return { ...Bilder.mood(k, p.lat, p.lon), mood: true };
+}
 function picture(p) {
-  const src = safeImg(info.get(p.id)?.thumb), box = el('span', 'pic');
-  box.append(icon(look(p)));
-  if (src) { const i = el('img'); i.alt = ''; i.loading = 'lazy'; i.src = src; i.onerror = () => i.remove(); box.append(i); }
-  return box;
+  const box = el('span', 'pic'), i = el('img'), ph = photo(p);
+  i.alt = ''; i.loading = 'lazy'; i.decoding = 'async'; i.src = ph.src; i.classList.toggle('flip', !!ph.flip);
+  i.onerror = () => { if (ph.mood) i.remove(); else { const m = mood(p); i.onerror = () => i.remove(); i.src = m.src; i.classList.toggle('flip', m.flip); } };
+  box.append(icon(look(p)), i); return box;
 }
 // Pfeil in Richtung des Ortes. Mit Kompass dreht er sich mit.
 function arrow(p) {
@@ -193,7 +203,8 @@ function arrow(p) {
   s.append(svg('path', { d: 'M12 2.5 18.5 21 12 16.5 5.5 21z' })); s.dataset.b = b; s.style.rotate = b - (heading || 0) + 'deg'; return s;
 }
 
-const sort = p => p.kind ? Nacht.label(p) : catName(p.cat) || 'Gemerkt';
+const euro = n => '€€€'.slice(0, n);
+const sort = p => p.kind ? [Nacht.label(p), euro(Info.get(p)?.level || 0)].filter(Boolean).join(' · ') : catName(p.cat) || 'Gemerkt';
 // Vorderseite einer Karte: Foto oder Symbol, Rubrik, Name, Entfernung
 function face(b, p, r) {
   const mid = el('span', 'mid'), far = el('span', 'd', r ? Logic.fmt(Logic.dist(r, p)) : ''); if (pos) far.prepend(arrow(p));
@@ -289,7 +300,7 @@ function pins(items, fit) {
   markers = items.slice(0, 150).map((p, i) => {
     const at = map.project([p.lon, p.lat]), big = taken.every(t => Math.hypot(t.x - at.x, t.y - at.y) > 38); if (big) taken.push(at);
     const b = el('button', big ? 'pin' : 'pin dot'), dot = el('i'); if (big) dot.append(icon(look(p))); b.append(dot); b.setAttribute('aria-label', p.name); b.style.zIndex = big ? 300 - i : 1;
-    b.onclick = e => { e.stopPropagation(); open(p); };
+    b.onclick = e => { e.stopPropagation(); open(p, b); };
     return new maplibregl.Marker({ element: b }).setLngLat([p.lon, p.lat]).addTo(map);
   });
   meMark?.remove(); meMark = null;
@@ -425,10 +436,10 @@ $('dice').onclick = async () => {
   let a = visible(); if (!a.length) { barTo(barHome()); return toast(center ? 'Hier ist gerade nichts zum Auslosen' : 'Tippt zuerst auf „Standort“'); }
   const good = a.filter(p => p.top || info.get(p.id)?.thumb); if (good.length > 2) a = good;
   const goal = a[Math.floor(Math.random() * a.length)];
-  if (calm.matches || a.length < 3) { barTo(barHome()); return open(goal); }
+  if (calm.matches || a.length < 3) { barTo(barHome()); return open(goal, $('dice')); }
   rolling = true; $('dice').classList.add('spin'); $('roll').hidden = false;
   for (let i = 0; i < 15; i++) { $('rollname').textContent = i === 14 ? goal.name : a[Math.floor(Math.random() * a.length)].name; $('rollname').classList.toggle('hit', i === 14); await new Promise(r => setTimeout(r, i === 14 ? 520 : 45 + i * i)); }
-  $('roll').hidden = true; $('dice').classList.remove('spin'); rolling = false; barTo(barHome()); open(goal);
+  $('roll').hidden = true; $('dice').classList.remove('spin'); rolling = false; barTo(barHome()); open(goal, $('dice'));
 };
 
 // Flüssige Menüleiste: Beim Tippen springt die Kugel im Bogen zum Ziel, die Leiste glättet sich und gibt bei der Landung nach. Mit dem Finger rollt sie mit.
@@ -502,7 +513,7 @@ document.querySelectorAll('nav [data-tab]').forEach(b => b.onclick = () => {
 const wikiUrl = p => { if (p.src) return p.src; if (Logic.isOsm(p.id)) return Logic.osmUrl(p.id); const de = info.get(p.id)?.de; return de ? 'https://de.wikipedia.org/wiki/' + encodeURIComponent(de) : 'https://en.wikipedia.org/?curid=' + p.id; };
 const place = p => p.addr && !Logic.isOsm(p.id) ? encodeURIComponent(`${p.name}, ${p.addr}, ${p.city || 'Cape Town'}`) : `${p.lat},${p.lon}`;
 function facts(p) {
-  const r = ref(), rows = [['Rubrik', sort(p)]];
+  const r = ref(), rows = [['Rubrik', p.kind ? Nacht.label(p) : sort(p)]];
   if (r) {
     const m = Logic.dist(r, p); rows.push([own || pos ? 'Entfernung' : 'Vom Kartenpunkt', Logic.fmt(m)], ['Richtung', Extra.wind(Extra.bearing(r, p))]);
     if (pos && m < 5000) rows.push(['Zu Fuß', 'ca. ' + Math.max(1, Math.round(m * 1.3 / 80)) + ' Min']);
@@ -510,27 +521,56 @@ function facts(p) {
   const h = p.plan && Nacht.status(p, new Date()); if (h) rows.push([h.open ? 'Jetzt offen' : 'Gerade zu', h.text.replace('Offen bis', 'Bis')]);
   $('d-meta').replaceChildren(...rows.map(([k, v]) => { const d = el('div'); d.append(el('dt', '', k), el('dd', '', v)); return d; }));
 }
+// Musik, Preisgefühl und Besonderheiten. Ohne Angaben bleibt der Block weg.
+function feel(p) {
+  const d = Info.get(p), more = p.kind ? Nacht.extras(p) : [], box = $('d-info'); box.replaceChildren(); box.hidden = !d && !more.length; if (box.hidden) return;
+  const row = (k, v) => { const x = el('div', 'line'); x.append(el('span', 'k', k), el('span', 'v', v)); box.append(x); };
+  if (d?.level) { const x = el('div', 'price'), b = el('b', '', euro(d.level)); b.append(el('i', '', '€€€'.slice(d.level))); b.setAttribute('aria-hidden', 'true'); x.append(b, el('span', '', 'Preise: ' + d.word)); box.append(x); }
+  if (d?.music) row('Musik', d.music);
+  if (d?.entry) row('Eintritt', d.entry);
+  if (d?.drinks) row('Drinks', d.drinks);
+  if (more.length) { const t = el('div', 'tags'); more.forEach(m => t.append(el('span', '', m))); box.append(t); }
+  if (d?.level) box.append(el('p', 'note', d.own ? 'Grobe Schätzung, Stand Dezember 2026.' : 'Übliche Preise für diese Art von Laden in der Stadt, nicht für diesen einzeln geprüft.'));
+}
+const mapsUrl = p => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([p.name, p.addr || (p.kind ? '' : p.en && p.en !== p.name ? p.en : ''), p.addr && /\d{5}/.test(p.addr) ? '' : p.city || Nacht.city(p)?.name || `${p.lat},${p.lon}`].filter(Boolean).join(', '));
+
+// Die Ansicht wächst langsam aus der angetippten Kachel und schrumpft beim Schließen dorthin zurück
+let from = null, grow = null;
+function frames() {
+  const d = $('detail'), t = from?.isConnected && from.offsetParent ? from.getBoundingClientRect() : null, W = d.offsetWidth, H = d.offsetHeight, x = d.offsetLeft, y = d.offsetTop, end = getComputedStyle(d).borderRadius;
+  if (!t || t.bottom < 0 || t.top > innerHeight) return [{ transform: 'translateY(90px) scale(.94)', opacity: 0, clipPath: `inset(0 0 0 0 round ${end})` }, { transform: 'none', opacity: 1, clipPath: `inset(0 0 0 0 round ${end})` }];
+  const k = t.width / W, cut = Math.max(0, H - t.height / k), round = parseFloat(getComputedStyle(from).borderTopLeftRadius) || 0;
+  return [{ transform: `translate(${t.left - x}px,${t.top - y}px) scale(${k})`, clipPath: `inset(0 0 ${cut}px 0 round ${Math.min(round, t.width / 2) / k}px)` }, { transform: 'none', clipPath: `inset(0 0 0px 0 round ${end})` }];
+}
+function openUp(pic) {
+  const d = $('detail'); from = pic?.closest('.pin,.tile,.card') || pic || null;
+  if (!d.open) d.showModal(); d.scrollTop = 0; if (calm.matches) return;
+  grow?.cancel(); d.classList.add('grow'); grow = d.animate(frames(), { duration: 820, easing: 'cubic-bezier(.5,0,.12,1)', fill: 'backwards' });
+  grow.onfinish = () => d.classList.remove('grow');
+}
+function closeUp() {
+  const d = $('detail'); if (!d.open || d.classList.contains('shrink')) return; if (calm.matches) return d.close();
+  grow?.cancel(); d.classList.remove('grow'); d.classList.add('shrink'); d.scrollTo({ top: 0 });
+  grow = d.animate(frames().reverse(), { duration: 520, easing: 'cubic-bezier(.45,0,.15,1)', fill: 'forwards' });
+  grow.onfinish = () => { d.close(); d.classList.remove('shrink'); grow.cancel(); grow = null; };
+}
+
 async function open(p, pic) {
-  current = p;
+  current = p; $('d-img').dataset.bad = '';
   const paint = () => {
-    const d = info.get(p.id), src = safeImg(d?.thumb);
-    $('d-photo').hidden = !src; $('d-ph').hidden = !!src; $('d-ph').replaceChildren(icon(look(p)));
-    if (src) { if ($('d-img').src !== src) $('d-img').src = src; $('d-photo').href = 'https://en.wikipedia.org/wiki/File:' + encodeURIComponent(d.file); }
-    $('d-credit').textContent = src ? ' · Foto antippen für Urheber und Lizenz' : '';
+    const ph = $('d-img').dataset.bad ? mood(p) : photo(p);
+    if ($('d-img').getAttribute('src') !== ph.src) $('d-img').src = ph.src;
+    $('d-img').classList.toggle('flip', !!ph.flip); $('d-mood').hidden = !ph.mood; $('d-img').alt = ph.mood ? '' : 'Foto bei Wikimedia öffnen';
+    if (ph.mood) $('d-photo').removeAttribute('href'); else $('d-photo').href = ph.page + encodeURIComponent(ph.file);
+    $('d-credit').textContent = ph.mood ? 'Bild oben: Illustration, nicht der Ort selbst' : 'Foto antippen für Urheber und Lizenz';
     $('d-wiki').href = wikiUrl(p); $('d-wiki').textContent = p.src ? 'Empfohlen von ' + new URL(p.src).hostname.replace('www.', '') : Logic.isOsm(p.id) ? 'Eintrag bei OpenStreetMap' : 'Bei Wikipedia weiterlesen';
   };
-  $('d-title').textContent = p.name; facts(p);
+  $('d-img').onerror = () => { if (!$('d-img').dataset.bad) { $('d-img').dataset.bad = 1; paint(); } };
+  $('d-title').textContent = p.name; facts(p); feel(p);
   $('d-text').textContent = p.text || p.kind ? (Logic.isOsm(p.id) ? 'Aus OpenStreetMap, nicht von uns ausgewählt. Schaut vorher nach, was dort läuft und ob offen ist.' : p.text) + (p.addr ? '\n\n' + p.addr + (p.ca ? ' (Punkt auf der Karte ungefähr)' : '') : '') : 'Beschreibung wird geladen …';
-  $('d-route').href = `https://www.google.com/maps/dir/?api=1&destination=${place(p)}`;
+  $('d-route').href = `https://www.google.com/maps/dir/?api=1&destination=${place(p)}`; $('d-maps').href = mapsUrl(p);
   $('d-web').hidden = !/^https?:/.test(p.web || ''); if (p.web) $('d-web').href = p.web;
-  mark(); paint();
-  // Das Bild wächst aus der Liste in die Detailansicht
-  const big = () => $('d-photo').hidden ? $('d-ph') : $('d-photo'), show = () => { if (!$('detail').open) $('detail').showModal(); $('detail').scrollTop = 0; };
-  if (pic) {
-    pic.style.viewTransitionName = 'bild';
-    const t = soft(() => { pic.style.viewTransitionName = ''; big().style.viewTransitionName = 'bild'; show(); });
-    if (t) t.finished.finally(() => { $('d-ph').style.viewTransitionName = $('d-photo').style.viewTransitionName = ''; }); else $('d-ph').style.viewTransitionName = $('d-photo').style.viewTransitionName = '';
-  } else show();
+  mark(); paint(); openUp(pic);
   try {
     await details([p.id]); if (current !== p) return; paint();
     if (p.text || p.kind) return;
@@ -564,8 +604,10 @@ function merge(rows) {
 $('p-ok').onclick = () => { const r = Logic.decode($('p-text').value); if (!r) return toast('Darin steckt keine Merkliste'); $('paste').close(); merge(r); };
 
 document.querySelectorAll('dialog').forEach(d => {
-  d.querySelector('[data-close]').onclick = () => d.close();
-  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+  const shut = d.id === 'detail' ? closeUp : () => d.close();
+  d.querySelector('[data-close]').onclick = shut;
+  d.addEventListener('click', e => { if (e.target === d) shut(); });
+  d.addEventListener('cancel', e => { e.preventDefault(); shut(); });
 });
 $('detail').addEventListener('close', () => { current = null; });
 let tt; function toast(t) { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(tt); tt = setTimeout(() => $('toast').classList.remove('on'), 2600); }
