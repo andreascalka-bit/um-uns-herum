@@ -7,8 +7,8 @@ const Nacht = (() => {
   const has = (p, f) => (p.flags || '').includes(f);
   const dance = p => p.kind === 'c' || p.kind === 'd' || has(p, 't');
   const WHAT = [
-    ['highlights', 'Highlights', p => p.top || p.kind === 'c' || p.kind === 'm'],
     ['alles', 'Alles', () => true],
+    ['highlights', 'Highlights', p => p.top || p.kind === 'c' || p.kind === 'm'],
     ['tanzen', 'Tanzen & Clubs', dance],
     ['live', 'Livemusik', p => has(p, 'l') || p.kind === 'm'],
     ['cocktails', 'Cocktails', p => has(p, 'a')],
