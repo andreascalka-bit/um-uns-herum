@@ -16,6 +16,7 @@ let what = ['highlights'], how = [];
 let rub = '', find = '';   // Bereich Suche: gewählte Rubrik und getippter Text
 const party = () => tab === 'search' && rub === 'bars' && !find;
 const pickById = new Map(picks.map(t => [t.id, t]));
+let fame = new Map();      // pageid -> Platz unter den bekanntesten Orten im Umkreis, 0 ist der bekannteste
 let noClubs = false;       // Club-Suche zuletzt fehlgeschlagen?
 let own = false;           // wird um den eigenen Standort gesucht?
 
@@ -99,16 +100,19 @@ async function search(c) {
   noClubs = false;
   const extra = nightlife(c).then(l => { if (my !== run) return; add(night, l); add(found, l.filter(Nacht.WHAT[0][2])); draw(); summary(); if (party()) moreBars(); }, () => { if (my === run) noClubs = true; });
   try {
-    const j = await api(API, { list: 'geosearch', gscoord: c.lat.toFixed(4) + '|' + c.lon.toFixed(4), gsradius: '10000', gslimit: '500' });
+    // Einmal die nächsten Orte und einmal die bekanntesten im ganzen Umkreis. In Großstädten reichen die nächsten 500 nur wenige Straßen weit.
+    const geo = more => api(API, { list: 'geosearch', gscoord: c.lat.toFixed(4) + '|' + c.lon.toFixed(4), gsradius: '10000', ...more });
+    const [j, best] = await Promise.all([geo({ gslimit: '500' }), geo({ gslimit: '150', gssort: 'relevance' }).catch(() => null)]);
     if (my !== run) return;
-    const raw = (j.query?.geosearch || []).map(g => ({ id: g.pageid, en: g.title, name: g.title, lat: g.lat, lon: g.lon }));
+    const star = best?.query?.geosearch || [], known = new Set(star.map(g => g.pageid)); fame = new Map(star.map((g, i) => [g.pageid, i]));
+    const raw = [...star, ...(j.query?.geosearch || []).filter(g => !known.has(g.pageid))].map(g => ({ id: g.pageid, en: g.title, name: g.title, lat: g.lat, lon: g.lon }));
     for (let i = 0; i < raw.length; i += 50) {
       const part = raw.slice(i, i + 50);
       await details(part.map(p => p.id));
       if (my !== run) return;
       for (const p of part) {
         if (pickById.has(p.id)) continue;
-        const d = info.get(p.id), k = Logic.category(p.en, d?.desc);
+        const d = info.get(p.id), k = (known.has(p.id) ? Logic.famous : Logic.category)(p.en, d?.desc);
         if (k) add(found, [{ ...p, name: d.de || p.en, cat: k }]);
       }
       draw();
@@ -156,12 +160,17 @@ function visible() {
   if (tab === 'search' && find) return hits();
   let a = tab === 'saved' ? saved : (party() ? night : near).filter(p => Logic.dist(center, p) <= radius && (tab === 'radar' || party() || p.cat !== 'bars' || p.top));
   if (party()) a = Nacht.filter(a, what, how, new Date());
-  else if (tab === 'search') a = rub ? a.filter(p => p.cat === rub) : a;
+  else if (tab === 'search') a = rub === 'top' ? a.filter(special) : rub && rub !== 'alle' ? a.filter(p => p.cat === rub) : a;
   else if (tab !== 'saved' && cat !== 'alle') a = a.filter(p => p.cat === cat);
   const r = tab === 'saved' ? ref() : center;
   if (r) a = a.map(p => [Logic.dist(r, p), p]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
+  // Besondere Orte: die bekanntesten zuerst, der Rest nach Entfernung
+  if (tab === 'search' && rub === 'top') a = a.map(p => [fameOf(p), p]).sort((x, y) => x[0] - y[0]).slice(0, 40).map(x => x[1]);
   return a;
 }
+const fameOf = p => p.top ? (fame.get(p.id) ?? 40) / 3 : fame.get(p.id) ?? 999;
+// Kennt Wikipedia gerade keine Rangfolge, zählen unsere Auswahl und Orte mit Foto
+const special = p => p.cat !== 'bars' && (p.top || (fame.size ? fame.has(p.id) : !!info.get(p.id)?.thumb));
 
 // Suche nach Namen: alles Geladene, die Auswahl und die Listen der Städte, das Nächste zuerst
 const plain = t => t.toLowerCase().replace(/ß/g, 'ss').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
@@ -176,7 +185,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const svg = (tag, at, text) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in at) e.setAttribute(k, at[k]); if (text != null) e.textContent = text; return e; };
 const icon = c => { const s = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); s.append(svg('path', { d: Extra.ICONS[c] || Extra.ICONS.mehr })); return s; };
 const look = p => ({ c: 'club', d: 'club', m: 'live', k: 'kneipe', g: 'kneipe' })[p.kind] || p.cat;
-const catName = id => (Logic.CATS.find(c => c[0] === id) || [])[1] || '';
+const catName = id => ({ alle: 'Alles', top: 'Besonderes' })[id] || (Logic.CATS.find(c => c[0] === id) || [])[1] || '';
 const safeImg = u => /^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(u || '') ? u : '';
 const calm = matchMedia('(prefers-reduced-motion:reduce)');
 const soft = fn => document.startViewTransition && !calm.matches ? document.startViewTransition(fn) : (fn(), null);
@@ -214,7 +223,7 @@ function row(box, chips) {
   free.forEach(([, l]) => { const a = move(l, [{ opacity: 1 }, { opacity: 0, transform: 'scale(.7)' }], 260, { fill: 'forwards' }); if (a) a.onfinish = () => l.remove(); else l.remove(); });
 }
 // Angetippten Knopf ganz ins Bild holen
-addEventListener('click', e => { const b = e.target.closest?.('.chips button'); if (b) requestAnimationFrame(() => requestAnimationFrame(() => { const c = b.parentNode; if (c) c.scrollTo({ left: b.offsetLeft - (c.clientWidth - b.offsetWidth) / 2, behavior: calm.matches ? 'auto' : 'smooth' }); })); });
+addEventListener('click', e => { const t = e.target.closest?.('.chips button, #rubs .tile'); if (t) requestAnimationFrame(() => requestAnimationFrame(() => { const b = t.closest('#rubs') ? document.querySelector('#filters [aria-pressed=true]') : t, c = b?.parentNode; if (c) c.scrollTo({ left: b.offsetLeft - (c.clientWidth - b.offsetWidth) / 2, behavior: calm.matches ? 'auto' : 'smooth' }); })); });
 function chip(text, on, fn, c) { const b = el('button', '', text); if (c) b.prepend(icon(c)); b.setAttribute('aria-pressed', on); b.onclick = fn; return b; }
 function drawFilters() {
   const f = $('filters'), h = $('how'), one = [], two = []; show(h, party()); if (!party()) show($('tonight'), false);
@@ -233,7 +242,9 @@ function drawFilters() {
     }));
     for (const [id, name] of Nacht.HOW) two.push(chip(name, how.includes(id), () => { how = how.includes(id) ? how.filter(w => w !== id) : [...how, id]; again(); }));
     const t = center && Nacht.city(center); show($('tonight'), !!t); if (t) { $('tonight').href = t.events; $('tonight').textContent = `Partys in ${t.name} bei Resident Advisor`; }
-  } else if (tab === 'search') one.push(chip(catName(rub), true, () => { rub = ''; again(); }, rub));
+  } else if (tab === 'search') {
+    for (const id of ['alle', 'top', 'natur', 'strand', 'kultur', 'geschichte', 'mehr', 'bars']) one.push(chip(catName(id), rub === id, () => { rub = id; again(); if (id === 'bars') moreBars(); }, id === 'alle' ? '' : id));
+  }
   else {
     one.push(chip('Alles', cat === 'alle', () => { cat = 'alle'; again(); }));
     for (const [id, name] of Logic.CATS) if (id !== 'bars' || tab === 'radar') one.push(chip(name, cat === id, () => { cat = cat === id ? 'alle' : id; again(); }, id));
@@ -265,7 +276,7 @@ function arrow(p) {
 const euro = n => '€€€'.slice(0, n);
 const sort = p => p.kind ? [Nacht.label(p), euro(Info.get(p)?.level || 0)].filter(Boolean).join(' · ') : catName(p.cat) || 'Gemerkt';
 // Die Rubriken als große Kacheln
-const RUB = [['bars', 'Nightlife', 'club-2'], ['mehr', 'Genuss & Plätze', 'mehr-1'], ['natur', 'Natur', 'natur-1'], ['strand', 'Strand', 'strand-1'], ['kultur', 'Kultur', 'kultur-1'], ['geschichte', 'Geschichte', 'geschichte-1']];
+const RUB = [['alle', 'Alles', 'mehr-2'], ['top', 'Besondere Orte', 'natur-2'], ['bars', 'Nightlife', 'club-2'], ['mehr', 'Genuss & Plätze', 'mehr-1'], ['natur', 'Natur', 'natur-1'], ['strand', 'Strand', 'strand-1'], ['kultur', 'Kultur', 'kultur-1'], ['geschichte', 'Geschichte', 'geschichte-1']];
 $('rubs').append(...RUB.map(([id, name, pic]) => {
   const b = el('button', 'tile'), box = el('span', 'pic'), i = el('img'), mid = el('span', 'mid'); i.src = `bilder/${pic}.webp`; i.alt = ''; box.append(i); mid.append(el('span', 't', name)); b.append(box, mid);
   b.onclick = () => { rub = id; $('scroll').scrollTop = 0; if (!center) locate(); draw(true); summary(); if (id === 'bars') moreBars(); }; return b;
@@ -601,7 +612,7 @@ function tabTo(t) {
   document.querySelectorAll('nav [data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === t));
   radarShow(t === 'radar');
   if (change) $('scroll').scrollTop = 0;
-  if (t === 'radar') { $('radar').prepend($('filters')); snap(0); cat = change && back === 'search' && rub ? rub : cat; } else { $('finder').after($('filters')); }
+  if (t === 'radar') { $('radar').prepend($('filters')); snap(0); cat = change && back === 'search' && Logic.CATS.some(c => c[0] === rub) ? rub : cat; } else { $('finder').after($('filters')); }
   if (t === 'saved') details(saved.map(p => p.id)).catch(() => {});
   if (party()) moreBars();
   if (t === 'saved') status(saved.length === 1 ? '1 gemerkter Ort' : saved.length + ' gemerkte Orte');

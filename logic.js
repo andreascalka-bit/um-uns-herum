@@ -8,15 +8,26 @@ const Logic = (() => {
     ['geschichte', 'Geschichte', /\b(castle|fort|fortress|palace|manor|historic|historical|heritage|monument|memorial|statue|church|cathedral|mosque|synagogue|temple|abbey|chapel|monastery|lighthouse|ruins?|archaeological|mill|city hall|town hall|cenotaph|battery|landmark|tower|house museum)\b/i],
     ['mehr', 'Genuss & Plätze', /\b(square|wine|winery|vineyards?|market|waterfront|pier|harbour|harbor|promenade|cableway|cable car|bridge|brewery|observation|ferris wheel|estate)\b/i]
   ];
-  const NO = /\b(schools?|college|university|academy|railway station|metro station|metrorail|bus station|train station|suburb|neighbou?rhood|place in|town in|city in|township|municipality|ward|district of|company|agency|broadcaster|radio|newspaper|television|hospital|clinic|consulate|embassy|diocese|archdiocese|massacre|bombing|murder|shooting|crash|disaster|killing|attack|riots?|fire|earthquake|festival|football club|cricket club|rugby club|golf club|sports|stadium|ground|racecourse|mall|shopping|military base|naval base|prison|constituency|cooperative|consortium|organi[sz]ation|association|government|department|station|airport|power plant|protest|battle|siege|event|person|electoral|cemetery|authority|club|hotel|skyscraper|high-rise|residential area|informal settlement|former theatre|was a theatre|exhibition|logo)\b/i;
+  const NO = /\b(schools?|college|university|academy|railway station|metro station|metrorail|bus station|train station|suburb|neighbou?rhood|place in|town in|city in|township|municipality|ward|district of|company|agency|broadcaster|radio|newspaper|television|hospital|clinic|consulate|embassy|diocese|archdiocese|massacre|bombing|murder|shooting|crash|disaster|killing|attack|riots?|fire|earthquake|festival|football club|cricket club|rugby club|golf club|sports|stadium|ground|racecourse|mall|shopping|military base|naval base|prison|constituency|cooperative|consortium|organi[sz]ation|association|government|department|station|airport|power plant|protest|battle|siege|event|person|electoral|cemetery|authority|club|hotel|skyscraper|high-rise|residential area|informal settlement|former theatre|was a theatre|exhibition|institute|group of|logo)\b/i;
 
   function category(title, desc) {
     const text = title + ' . ' + (desc || '');
     if (NO.test(text)) return null;
+    const own = clean(desc || '');
+    if (/\bmuseums?\b/i.test(own) && !/garden|house museum|castle|fort/i.test(own)) return 'kultur';
+    if (/\bbridge\b/i.test(own)) return 'mehr';
     // Die Beschreibung zählt vor dem Namen, denn "Bertram House" sagt weniger als "museum in Cape Town".
     for (const src of [clean(desc || ''), clean(title)])
       for (const [id, , re] of CATS) if (re.test(src)) return id;
     return null;
+  }
+  // Wahrzeichen, die in keine Rubrik fallen, etwa Tore, Parlamente oder Fernsehtürme. Nur für die bekanntesten Orte gedacht.
+  function famous(title, desc) {
+    const d = desc || ''; if (/^\d|\b(company|station|university|district|quarter|borough|club)\b/i.test(d.replace(/opera company/i, 'opera'))) return category(title, d);
+    if (/^[^,]*\b(gate|triumphal arch|seat of the .*parliament|crossing point|barrier around|city walls?)\b/i.test(d)) return 'geschichte';
+    if (/\b(television|tv|observation|telecommunications) tower\b/i.test(d) || /^([\w-]+ ){0,2}(street|boulevard|avenue|pedestrian zone)\b/i.test(d)) return 'mehr';
+    if (/\b(opera|opera house|exhibition space|concert venue|cultural cent(er|re))\b/i.test(d)) return 'kultur';
+    return category(title, d);
   }
   // Ortsnamen wie "Cape Town" oder "Hout Bay" am Ende dürfen keine Kategorie auslösen.
   const clean = s => s.replace(/\bCape (Town|Peninsula|Province|Flats)\b/gi, '').replace(/\bWestern Cape\b/gi, '').replace(/\s\([^)]*\)$/, '').replace(/,.*$/, '').replace(/\s(in|on|near|at|of the city of)\s.*$/i, '');
@@ -70,6 +81,6 @@ const Logic = (() => {
         .slice(0, 300).map(r => ({ id: r[0], name: r[1].slice(0, 120), lat: r[2], lon: r[3], en: typeof r[4] === 'string' ? r[4].slice(0, 200) : '' }));
     } catch { return null; }
   }
-  return { CATS, CLUB, NOCLUB, same, osmId, category, dist, fmt, clubs, isOsm, osmUrl, encode, decode };
+  return { CATS, CLUB, NOCLUB, same, osmId, category, famous, dist, fmt, clubs, isOsm, osmUrl, encode, decode };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;
