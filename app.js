@@ -13,9 +13,11 @@ const info = new Map();    // pageid -> {thumb, file, de, desc (englisch, für d
 const picks = [...HIGHLIGHTS, ...ALL_BARS.map(Nacht.own)].map(h => ({ ...h, top: true }));
 let night = [];            // alles fürs Nachtleben, near enthält das Sehenswerte
 let what = ['alles'], how = [];
+let shops = [], size = [];  // Läden im Umkreis und gewählte Größen
 let rub = '', find = '';   // Bereich Suche: gewählte Rubrik und getippter Text
 const party = () => tab === 'search' && rub === 'bars' && !find;
 const all = () => tab === 'search' ? rub === 'alle' && !find : tab !== 'saved' && cat === 'alle';   // „Alles“ heißt alles: Sehenswertes und jede Bar
+const buys = () => !(tab === 'search' && find) && tab !== 'saved' && (tab === 'search' ? rub : cat) === 'laden';
 const nights = () => party() || all() || (tab === 'near' || tab === 'radar') && cat === 'bars';
 const pickById = new Map(picks.map(t => [t.id, t]));
 let fame = new Map();      // pageid -> Platz unter den bekanntesten Orten im Umkreis, 0 ist der bekannteste
@@ -46,7 +48,7 @@ async function photon(c, tag) {
   if (!areas.has(key)) areas.set(key, (async () => {
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 10000);
     try {
-      const res = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&radius=10&limit=50&osm_tag=amenity:${tag}&lang=de`, { signal: ctl.signal });
+      const res = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&radius=10&limit=50&osm_tag=${tag.includes(':') ? tag : 'amenity:' + tag}&lang=de`, { signal: ctl.signal });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const kind = { nightclub: 'c', bar: 'b', pub: 'k', biergarten: 'g' }[tag];
       return Logic.clubs(await res.json(), ALL_BARS).map(p => ({ ...p, kind, flags: kind === 'g' ? 'ox' : '' }));
@@ -65,6 +67,12 @@ async function nightlife(c) {
   await loadCity(t);
   return cities.get(t.file).filter(p => Logic.dist(c, p) <= 10000);
 }
+const markets = new Map();
+async function loadMarket(t) {
+  if (!markets.has(t.name)) { const res = await fetch(Laden.FILE[t.name]); if (!res.ok) throw new Error('HTTP ' + res.status); markets.set(t.name, Laden.unpack(await res.json(), t.name)); }
+  return markets.get(t.name);
+}
+const market = async c => { const t = Nacht.city(c); return t ? (await loadMarket(t)).filter(p => Logic.dist(c, p) <= 10000) : (await photon(c, 'shop:supermarket')).map(Laden.osm); };
 async function moreBars() {
   const c = center, my = run; if (!c || Nacht.city(c)) return;
   const need = new Set(); for (const w of party() ? what : ['alles']) for (const t of { alles: ['bar', 'pub', 'biergarten'], bars: ['bar'], kneipen: ['pub'], bier: ['biergarten'], cocktails: ['bar'] }[w] || []) need.add(t);
@@ -98,8 +106,9 @@ async function search(c) {
   const close = l => l.filter(p => Logic.dist(c, p) <= 10000), found = close(picks), keepOf = l => close(l).filter(p => !pickById.has(p.id));
   const add = (l, more) => { const ids = new Set(l.map(p => p.id)); l.push(...more.filter(p => !ids.has(p.id))); };
   const bars = found.filter(p => p.cat === 'bars'); add(bars, keepOf(night)); add(found, keepOf(near));
-  near = found; night = bars; state = 'loading'; draw(); status('Suche Sehenswertes …');
+  near = found; night = bars; shops = close(shops); state = 'loading'; draw(); status('Suche Sehenswertes …');
   noClubs = false;
+  const buy = market(c).then(l => { if (my !== run) return; shops = l; draw(); summary(); }, () => { if (my === run && buys()) toast('Läden ließen sich gerade nicht laden'); });
   const extra = nightlife(c).then(l => { if (my !== run) return; add(night, l); draw(); summary(); if (nights()) moreBars(); }, () => { if (my === run) noClubs = true; });
   try {
     // Einmal die nächsten Orte und einmal die bekanntesten im ganzen Umkreis. In Großstädten reichen die nächsten 500 nur wenige Straßen weit.
@@ -119,7 +128,7 @@ async function search(c) {
       }
       draw();
     }
-    await extra;
+    await extra; await buy;
     if (my !== run) return;
     near = found; state = 'done';
   } catch (e) {
@@ -134,11 +143,11 @@ function status(t) { const e = $('status'); if (e.textContent === t) return; e.t
 function summary() {
   if (tab === 'search' && find) { const n = visible().length; return status(n ? `${n} Treffer für „${find}“` : `Nichts gefunden für „${find}“`); }
   if (tab === 'search' && !rub) return status('Wonach ist euch?');
-  if (state === 'error' && !party()) return status('Wikipedia ist gerade nicht erreichbar. Ihr seht nur Clubs und ausgewählte Ziele.');
+  if (state === 'error' && !party() && !buys()) return status('Wikipedia ist gerade nicht erreichbar. Ihr seht nur Clubs und ausgewählte Ziele.');
   if (party() && center) { const n = visible().length; return status(`Nachtleben: ${n} ${n === 1 ? 'Ort' : 'Orte'} im Umkreis von ${radius / 1000} km` + (noClubs ? '. Mehr ließ sich gerade nicht laden.' : '')); }
   if (state !== 'done') return;
   const n = visible().length, where = own ? ' um euch' : '';
-  if (tab !== 'saved') status(`${tab === 'search' ? catName(rub) + ': ' : ''}${n} ${n === 1 ? 'Ort' : 'Orte'} im Umkreis von ${radius / 1000} km${tab === 'search' ? '' : where}` + (noClubs ? '. Weitere Clubs ließen sich gerade nicht laden.' : ''));
+  if (tab !== 'saved') status(`${tab === 'search' ? catName(rub) + ': ' : ''}${n} ${buys() ? n === 1 ? 'Laden' : 'Läden' : n === 1 ? 'Ort' : 'Orte'} im Umkreis von ${radius / 1000} km${tab === 'search' ? '' : where}` + (noClubs ? '. Weitere Clubs ließen sich gerade nicht laden.' : ''));
 }
 
 function locate() {
@@ -160,12 +169,12 @@ function denied(t) { snap(1); if (tab === 'radar') tabTo('near'); status('Kein S
 const ref = () => pos || center;
 function visible() {
   if (tab === 'search' && find) return hits();
-  let a = tab === 'saved' ? saved : (party() ? night : [...near.filter(p => p.cat !== 'bars'), ...night]).filter(p => Logic.dist(center, p) <= radius);
+  let a = tab === 'saved' ? saved : (party() ? night : buys() ? Laden.filter(shops, size) : [...near.filter(p => p.cat !== 'bars'), ...night, ...shops]).filter(p => Logic.dist(center, p) <= radius);
   if (party()) a = Nacht.filter(a, what, how, new Date());
   else if (tab === 'search') a = rub === 'top' ? a.filter(special) : rub && rub !== 'alle' ? a.filter(p => p.cat === rub) : a;
   else if (tab !== 'saved' && cat !== 'alle') a = a.filter(p => p.cat === cat);
   const r = tab === 'saved' ? ref() : center;
-  if (r) a = a.map(p => [Logic.dist(r, p), p]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
+  const big = buys(); if (r) a = a.map(p => [big ? Laden.far(p, Logic.dist(r, p)) : Logic.dist(r, p), p]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
   // Besondere Orte: die bekanntesten zuerst, der Rest nach Entfernung
   if (tab === 'search' && rub === 'top') a = a.map(p => [fameOf(p), p]).sort((x, y) => x[0] - y[0]).slice(0, 40).map(x => x[1]);
   return a;
@@ -178,7 +187,7 @@ const special = p => p.cat !== 'bars' && (p.top || (fame.size ? fame.has(p.id) :
 const plain = t => t.toLowerCase().replace(/ß/g, 'ss').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
 function hits() {
   const w = plain(find).split(/\s+/).filter(Boolean), seen = new Set(), r = ref();
-  const a = [...night, ...near, ...picks, ...[...cities.values()].flat()].filter(p => { if (seen.has(p.id)) return false; seen.add(p.id); const t = plain([p.name, p.en, p.addr, sort(p)].filter(Boolean).join(' ')); return w.every(x => t.includes(x)); });
+  const a = [...night, ...near, ...shops, ...picks, ...[...cities.values()].flat(), ...[...markets.values()].flat()].filter(p => { if (seen.has(p.id)) return false; seen.add(p.id); const t = plain([p.name, p.en, p.addr, sort(p)].filter(Boolean).join(' ')); return w.every(x => t.includes(x)); });
   const rank = p => plain(p.name).startsWith(w[0]) ? 0 : plain(p.name).includes(w[0]) ? 1 : 2;
   return a.map(p => [rank(p), r ? Logic.dist(r, p) : 0, p]).sort((x, y) => (r && x[1] > 1e5) - (r && y[1] > 1e5) || x[0] - y[0] || x[1] - y[1]).slice(0, 60).map(x => x[2]);
 }
@@ -228,7 +237,7 @@ function row(box, chips) {
 addEventListener('click', e => { const t = e.target.closest?.('.chips button, #rubs .tile'); if (t) requestAnimationFrame(() => requestAnimationFrame(() => { const b = t.closest('#rubs') || !t.isConnected ? document.querySelector('#filters [aria-pressed=true]') : t, c = b?.parentNode; if (c) c.scrollTo({ left: b.offsetLeft - (c.clientWidth - b.offsetWidth) / 2, behavior: calm.matches ? 'auto' : 'smooth' }); })); });
 function chip(text, on, fn, c) { const b = el('button', '', text); if (c) b.prepend(icon(c)); b.setAttribute('aria-pressed', on); b.onclick = fn; return b; }
 function drawFilters() {
-  const f = $('filters'), h = $('how'), one = [], two = []; show(h, party()); if (!party()) show($('tonight'), false);
+  const f = $('filters'), h = $('how'), one = [], two = []; show(h, party() || buys()); if (!party()) show($('tonight'), false);
   show($('finder'), tab === 'search'); $('clear').hidden = !find; show($('rubs'), tab === 'search' && !rub && !find);
   show(f, tab !== 'saved' && !(tab === 'search' && (!rub || !!find))); if (f.hidden) return;
   const again = () => { draw(true); summary(); };
@@ -245,12 +254,13 @@ function drawFilters() {
     for (const [id, name] of Nacht.HOW) two.push(chip(name, how.includes(id), () => { how = how.includes(id) ? how.filter(w => w !== id) : [...how, id]; again(); }));
     const t = center && Nacht.city(center); show($('tonight'), !!t); if (t) { $('tonight').href = t.events; $('tonight').textContent = `Partys in ${t.name} bei Resident Advisor`; }
   } else if (tab === 'search') {
-    for (const id of ['alle', 'top', 'natur', 'strand', 'kultur', 'geschichte', 'mehr', 'bars']) one.push(chip(catName(id), rub === id, () => { rub = id; again(); if (nights()) moreBars(); }, id === 'alle' ? '' : id));
+    for (const id of ['alle', 'top', 'natur', 'strand', 'kultur', 'geschichte', 'mehr', 'laden', 'bars']) one.push(chip(catName(id), rub === id, () => { rub = id; again(); if (nights()) moreBars(); }, id === 'alle' ? '' : id));
   }
   else {
     one.push(chip('Alles', cat === 'alle', () => { cat = 'alle'; again(); moreBars(); }));
     for (const [id, name] of Logic.CATS) one.push(chip(name, cat === id, () => { cat = cat === id ? 'alle' : id; again(); if (nights()) moreBars(); }, id));
   }
+  if (buys()) for (const [id, name] of Laden.FILTER) two.push(chip(name, size.includes(id), () => { size = size.includes(id) ? size.filter(x => x !== id) : [...size, id]; again(); }));
   row(f, one); row(h, two);
 }
 // Bild zu einem Ort: echtes Foto von Wikipedia oder Wikimedia, sonst ein Stimmungsfoto passend zur Art
@@ -260,8 +270,11 @@ function photo(p) {
   return mood(p);
 }
 function mood(p) {
-  const has = f => (p.flags || '').includes(f), k = has('r') ? 'dach' : p.kind === 'b' && has('a') ? 'cocktail' : ({ c: 'club', d: 'club', m: 'live', b: 'bar', k: 'kneipe', g: 'garten' })[p.kind] || (p.cat === 'bars' ? 'bar' : p.cat);
-  return { ...Bilder.mood(k, p.lat, p.lon), mood: true };
+  const has = f => (p.flags || '').includes(f), k = has('r') ? 'dach' : p.kind === 'b' && has('a') ? 'cocktail' : ({ c: 'club', d: 'club', m: 'live', b: 'bar', k: 'kneipe', g: 'garten' })[p.kind] || (p.cat === 'bars' ? 'bar' : p.art === 'm' ? 'mehr' : p.cat);
+  const m = { ...Bilder.mood(k, p.lat, p.lon), mood: true };
+  // Gleiche Kette, gleiches Bild, damit sich die Läden in der Liste unterscheiden
+  if (k === 'laden') m.src = `bilder/laden-${p.art === 'l' || /^(Checkers|Woolworths|Food|REWE|Lidl|PENNY|Alnatura|NORMA)/.test(p.kette || '') ? 2 : 1}.webp`;
+  return m;
 }
 function picture(p) {
   const box = el('span', 'pic'), i = el('img'), ph = photo(p);
@@ -276,15 +289,15 @@ function arrow(p) {
 }
 
 const euro = n => '€€€'.slice(0, n);
-const sort = p => p.kind ? [Nacht.label(p), euro(Info.get(p)?.level || 0)].filter(Boolean).join(' · ') : catName(p.cat) || 'Gemerkt';
+const sort = p => p.art ? Laden.label(p) : p.kind ? [Nacht.label(p), euro(Info.get(p)?.level || 0)].filter(Boolean).join(' · ') : catName(p.cat) || 'Gemerkt';
 // Die Rubriken als große Kacheln
-const RUB = [['alle', 'Alles', 'mehr-2'], ['top', 'Besondere Orte', 'natur-2'], ['bars', 'Nightlife', 'club-2'], ['mehr', 'Genuss & Plätze', 'mehr-1'], ['natur', 'Natur', 'natur-1'], ['strand', 'Strand', 'strand-1'], ['kultur', 'Kultur', 'kultur-1'], ['geschichte', 'Geschichte', 'geschichte-1']];
+const RUB = [['alle', 'Alles', 'mehr-2'], ['top', 'Besondere Orte', 'natur-2'], ['bars', 'Nightlife', 'club-2'], ['mehr', 'Genuss & Plätze', 'mehr-1'], ['natur', 'Natur', 'natur-1'], ['strand', 'Strand', 'strand-1'], ['kultur', 'Kultur', 'kultur-1'], ['geschichte', 'Geschichte', 'geschichte-1'], ['laden', 'Einkaufen', 'laden-1']];
 $('rubs').append(...RUB.map(([id, name, pic]) => {
   const b = el('button', 'tile'), box = el('span', 'pic'), i = el('img'), mid = el('span', 'mid'); i.src = `bilder/${pic}.webp`; i.alt = ''; box.append(i); mid.append(el('span', 't', name)); b.append(box, mid);
   b.onclick = () => { rub = id; $('scroll').scrollTop = 0; if (!center) locate(); draw(true); summary(); if (nights()) moreBars(); }; return b;
 }));
 $('q').oninput = () => { find = $('q').value.trim(); if (find.length < 2) find = ''; draw(); summary(); };
-$('q').onfocus = () => { if (!wide.matches) snap(2); Promise.allSettled(Nacht.CITY.map(loadCity)).then(() => { if (find) { draw(); summary(); } }); };
+$('q').onfocus = () => { if (!wide.matches) snap(2); Promise.allSettled([...Nacht.CITY.map(loadCity), ...Nacht.CITY.map(loadMarket)]).then(() => { if (find) { draw(); summary(); } }); };
 $('q').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('q').blur(); } };
 $('clear').onclick = () => { $('q').value = find = ''; draw(true); summary(); $('q').focus(); };
 // Vorderseite einer Karte: Foto oder Symbol, Rubrik, Name, Entfernung
@@ -377,7 +390,7 @@ function render(fit) {
   stackDraw(pile, r);
   const rest = (grid ? [] : items).filter(p => !pile.includes(p)); more = rest.length > limit; cards(ul, rest.slice(0, limit), r);
   if (!items.length && !grid) {
-    const t = tab === 'search' && find ? 'Versucht einen anderen Namen oder eine Art wie „Kneipe“ oder „Museum“. Ich suche unter den Orten in eurer Nähe und den Bars und Clubs in Berlin und Kapstadt.' : tab === 'saved' ? 'Noch nichts gemerkt. Öffnet einen Ort und tippt auf „Merken“.' : state === 'loading' ? 'Orte werden geladen …' : state === 'done' ? (party() && how.some(h => h !== 'rein' && h !== 'frei') && !Nacht.city(center) ? 'Öffnungszeiten, draußen und ähnliche Angaben kenne ich bisher nur für Berlin und Kapstadt.' : 'Hier ist nichts dabei. Wählt einen größeren Umkreis oder weniger Filter.') : state === 'error' ? 'Hier steht gerade nichts bereit. Tippt noch einmal auf das Fadenkreuz an der Karte, sobald ihr Netz habt.' : 'Gebt euren Standort frei, oder verschiebt die Karte und tippt auf „Hier suchen“.';
+    const t = tab === 'search' && find ? 'Versucht einen anderen Namen oder eine Art wie „Kneipe“ oder „Museum“. Ich suche unter den Orten in eurer Nähe und den Bars, Clubs und Läden in Berlin und Kapstadt.' : tab === 'saved' ? 'Noch nichts gemerkt. Öffnet einen Ort und tippt auf „Merken“.' : state === 'loading' ? 'Orte werden geladen …' : state === 'done' ? (buys() && size.length ? 'Davon gibt es hier nichts. Wählt einen größeren Umkreis oder weniger Filter.' : party() && how.some(h => h !== 'rein' && h !== 'frei') && !Nacht.city(center) ? 'Öffnungszeiten, draußen und ähnliche Angaben kenne ich bisher nur für Berlin und Kapstadt.' : 'Hier ist nichts dabei. Wählt einen größeren Umkreis oder weniger Filter.') : state === 'error' ? 'Hier steht gerade nichts bereit. Tippt noch einmal auf das Fadenkreuz an der Karte, sobald ihr Netz habt.' : 'Gebt euren Standort frei, oder verschiebt die Karte und tippt auf „Hier suchen“.';
     const li = el('li', 'leer'), n = el('div', 'notice', t); li.append(n); move(li, [{ opacity: 0 }, { opacity: 1 }], 400); if (state === 'idle' && tab !== 'saved' && !find) { const b = el('button', 'go', 'Standort verwenden'); b.onclick = locate; n.append(b); } ul.append(li);
   }
   mapTo(items, fit);
@@ -692,23 +705,23 @@ async function open(p, pic) {
     $('d-img').classList.toggle('flip', !!ph.flip); $('d-mood').hidden = !ph.mood; $('d-img').alt = ph.mood ? '' : 'Foto bei Wikimedia öffnen';
     if (ph.mood) $('d-photo').removeAttribute('href'); else $('d-photo').href = ph.page + encodeURIComponent(ph.file);
     $('d-credit').textContent = ph.mood ? 'Bild oben: Illustration, nicht der Ort selbst' : 'Foto antippen für Urheber und Lizenz';
-    $('d-wiki').href = wikiUrl(p); $('d-wiki').textContent = p.src ? 'Empfohlen von ' + new URL(p.src).hostname.replace('www.', '') : Logic.isOsm(p.id) ? 'Eintrag bei OpenStreetMap' : 'Bei Wikipedia weiterlesen';
+    const over = p.art && p.city; $('d-wiki').href = over ? 'https://docs.overturemaps.org/attribution/' : wikiUrl(p); $('d-wiki').textContent = over ? 'Kartendaten: Overture Maps' : p.src ? 'Empfohlen von ' + new URL(p.src).hostname.replace('www.', '') : Logic.isOsm(p.id) ? 'Eintrag bei OpenStreetMap' : 'Bei Wikipedia weiterlesen';
   };
   $('d-img').onerror = () => { if (!$('d-img').dataset.bad) { $('d-img').dataset.bad = 1; paint(); } };
   $('d-title').textContent = p.name; facts(p); feel(p);
-  $('d-text').textContent = p.text || p.kind ? (Logic.isOsm(p.id) ? 'Aus OpenStreetMap, nicht von uns ausgewählt. Schaut vorher nach, was dort läuft und ob offen ist.' : p.text) + (p.addr ? '\n\n' + p.addr + (p.ca ? ' (Punkt auf der Karte ungefähr)' : '') : '') : 'Beschreibung wird geladen …';
+  $('d-text').textContent = p.art ? Laden.text(p) + '\n\nÖffnungszeiten kenne ich hier nicht. Schaut vor dem Losgehen bei Google Maps nach.' + (p.addr ? '\n\n' + p.addr : '') : p.text || p.kind ? (Logic.isOsm(p.id) ? 'Aus OpenStreetMap, nicht von uns ausgewählt. Schaut vorher nach, was dort läuft und ob offen ist.' : p.text) + (p.addr ? '\n\n' + p.addr + (p.ca ? ' (Punkt auf der Karte ungefähr)' : '') : '') : 'Beschreibung wird geladen …';
   $('d-route').href = `https://www.google.com/maps/dir/?api=1&destination=${place(p)}`; $('d-maps').href = mapsUrl(p);
   $('d-web').hidden = !/^https?:/.test(p.web || ''); if (p.web) $('d-web').href = p.web;
   mark(); paint(); openUp(pic);
   try {
     await details([p.id]); if (current !== p) return; paint();
-    if (p.text || p.kind) return;
+    if (p.text || p.kind || p.art) return;
     const de = info.get(p.id)?.de;
     const j = await api(de ? API_DE : API, { ...(de ? { titles: de } : { pageids: String(p.id) }), prop: 'extracts', exintro: '1', explaintext: '1', exsentences: '4', redirects: '1' });
     if (current !== p) return;
     const t = j.query?.pages?.[0]?.extract?.trim();
     $('d-text').textContent = t ? (de ? t : t + '\n(Nur auf Englisch vorhanden)') : 'Zu diesem Ort gibt es keine Kurzbeschreibung.';
-  } catch { if (current === p && !p.text && !p.kind) $('d-text').textContent = 'Die Beschreibung lässt sich gerade nicht laden.'; }
+  } catch { if (current === p && !p.text && !p.kind && !p.art) $('d-text').textContent = 'Die Beschreibung lässt sich gerade nicht laden.'; }
 }
 
 const isSaved = p => saved.some(s => s.id === p.id);
@@ -726,11 +739,11 @@ $('d-share').onclick = () => share(current.name, `${current.name}\nhttps://www.g
 $('sharelist').onclick = () => share('Unsere Merkliste', `Unsere Merkliste: ${saved.map(s => s.name).join(', ')}\n${location.href.split('#')[0]}#liste-${Logic.encode(saved)}`);
 $('importlist').onclick = () => { $('p-text').value = ''; $('paste').showModal(); };
 function merge(rows) {
-  const add = rows.filter((r, i) => (r.id > 0 || pickById.has(r.id) || Logic.isOsm(r.id)) && !isSaved(r) && rows.findIndex(x => x.id === r.id) === i).map(r => ({ ...r, ...(Logic.isOsm(r.id) ? { cat: 'bars', kind: 'b', flags: '', ...[...cities.values()].flat().find(q => q.id === r.id) } : {}), ...(pickById.get(r.id) || {}) }));
+  const add = rows.filter((r, i) => (r.id > 0 || pickById.has(r.id) || Logic.isOsm(r.id)) && !isSaved(r) && rows.findIndex(x => x.id === r.id) === i).map(r => ({ ...r, ...(Logic.isOsm(r.id) ? { ...(r.id <= -7e14 ? { cat: 'laden', art: 's' } : { cat: 'bars', kind: 'b', flags: '' }), ...[...cities.values(), ...markets.values()].flat().find(q => q.id === r.id) } : {}), ...(pickById.get(r.id) || {}) }));
   saved = [...saved, ...add]; store('saved', saved); tabTo('saved');
   toast(add.length === 1 ? '1 Ort übernommen' : add.length ? add.length + ' Orte übernommen' : 'Alles schon auf der Liste');
 }
-$('p-ok').onclick = () => { const r = Logic.decode($('p-text').value); if (!r) return toast('Darin steckt keine Merkliste'); $('paste').close(); merge(r); };
+$('p-ok').onclick = () => { const r = Logic.decode($('p-text').value); if (!r) return toast('Darin steckt keine Merkliste'); $('paste').close(); Promise.allSettled(r.some(x => x.id <= -7e14) ? Nacht.CITY.map(loadMarket) : []).then(() => merge(r)); };
 
 document.querySelectorAll('dialog').forEach(d => {
   const shut = d.id === 'detail' ? closeUp : () => d.close();

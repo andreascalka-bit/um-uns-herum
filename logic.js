@@ -6,7 +6,8 @@ const Logic = (() => {
     ['strand', 'Strand', /\b(beach|beaches|bay|coast|surf|lagoon|tidal pool)\b/i],
     ['kultur', 'Kultur', /\b(museum|gallery|theatre|theater|opera|concert hall|aquarium|art|arts|planetarium|sculpture|observatory)\b/i],
     ['geschichte', 'Geschichte', /\b(castle|fort|fortress|palace|manor|historic|historical|heritage|monument|memorial|statue|church|cathedral|mosque|synagogue|temple|abbey|chapel|monastery|lighthouse|ruins?|archaeological|mill|city hall|town hall|cenotaph|battery|landmark|tower|house museum)\b/i],
-    ['mehr', 'Genuss & Plätze', /\b(square|wine|winery|vineyards?|market|waterfront|pier|harbour|harbor|promenade|cableway|cable car|bridge|brewery|observation|ferris wheel|estate)\b/i]
+    ['mehr', 'Genuss & Plätze', /\b(square|wine|winery|vineyards?|market|waterfront|pier|harbour|harbor|promenade|cableway|cable car|bridge|brewery|observation|ferris wheel|estate)\b/i],
+    ['laden', 'Einkaufen', /(?!)/]
   ];
   const NO = /\b(schools?|college|university|academy|railway station|metro station|metrorail|bus station|train station|suburb|neighbou?rhood|place in|town in|city in|township|municipality|ward|district of|company|agency|broadcaster|radio|newspaper|television|hospital|clinic|consulate|embassy|diocese|archdiocese|massacre|bombing|murder|shooting|crash|disaster|killing|attack|riots?|fire|earthquake|festival|football club|cricket club|rugby club|golf club|sports|stadium|ground|racecourse|mall|shopping|military base|naval base|prison|constituency|cooperative|consortium|organi[sz]ation|association|government|department|station|airport|power plant|protest|battle|siege|event|person|electoral|cemetery|authority|club|hotel|skyscraper|high-rise|residential area|informal settlement|former theatre|was a theatre|exhibition|institute|group of|logo)\b/i;
 
